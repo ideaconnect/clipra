@@ -44,6 +44,7 @@ import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.export.ExportSettings
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -82,6 +83,7 @@ class ExportRenderer(
 ) {
     private val reversedSounds = ReversedSounds(context, cache)
     private val decodedSounds = DecodedSounds(context, cache)
+    private val files = MediaStoreFiles(context.contentResolver)
 
     /**
      * The rendered file, before it is published. [leftOutClips] are the clips it was made
@@ -163,36 +165,26 @@ class ExportRenderer(
      * (#219). MediaProvider reads the date from the MP4 again when it scans the file (on API 29
      * and 37 as soon as it is no longer pending), so the file carries the same date
      * ([ExportMetadata]).
+     *
+     * [inserted] gets the URI before the video is shown. A cancel while it is copied deletes it
+     * again, unseen (#287); one that comes after it was shown is the caller's to undo, with that
+     * URI.
      */
-    suspend fun publish(file: File, displayName: String): Uri = withContext(Dispatchers.IO) {
-        val resolver = context.contentResolver
+    suspend fun publish(file: File, displayName: String, inserted: (Uri) -> Unit = {}): Uri {
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Video.Media.MIME_TYPE, MimeTypes.VIDEO_MP4)
             put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Clipra")
             put(MediaStore.Video.Media.DATE_TAKEN, System.currentTimeMillis())
-            put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val uri = resolver.insert(
-            collection,
-            values,
-        ) ?: throw ExportFailedException(ExportFailure.Storage)
-        try {
-            resolver.openOutputStream(uri)!!.use { out ->
-                file.inputStream().use { it.copyTo(out) }
+        return try {
+            files.save(collection, values, inserted) { out ->
+                file.inputStream().use { MediaStoreFiles.copy(it, out) }
             }
-            resolver.update(
-                uri,
-                ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) },
-                null,
-                null,
-            )
-        } catch (e: java.io.IOException) {
-            resolver.delete(uri, null, null)
+        } catch (e: IOException) {
             throw ExportFailedException(ExportFailure.Storage, e)
         }
-        uri
     }
 
     /**
