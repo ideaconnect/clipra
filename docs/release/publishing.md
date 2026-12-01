@@ -85,3 +85,4 @@ Also in the listing:
 - The privacy policy is live on idct.tech (done 31 October 2026); `app-ads.txt` is live too, with the AdMob publisher id.
 - The budgets are met on the low-end test phone, the Galaxy S9 (`performance.md`, #77).
 - The closed test is complete, if the account needs one.
+- Once the store listing is public, the README's Status links it in place of "isn't on Google Play yet".
