@@ -95,8 +95,9 @@ enum class ExportEvent { Started, Finished, Failed, Cancelled }
  *
  * Cancel saves nothing (#287): the state is [ExportState.Idle] at once, and the cancelled export
  * deletes every file it has put into MediaStore. It writes no state, event or progress after the
- * cancel, not even when a step of it fails then. A new export starts its work only once the
- * cancelled one has ended, so the two never share the render's cache file.
+ * cancel, not even when a step of it fails then. A new export starts its work only once every
+ * cancelled one before it has ended, and one cancelled while it waits starts nothing, so two
+ * exports never share the render's cache file.
  */
 @Singleton
 class ExportManager internal constructor(
@@ -157,8 +158,11 @@ class ExportManager internal constructor(
         timeLeft = TimeLeft(ExportWork(project, size)::share)
         val previous = job
         job = scope.launch {
-            // A cancelled export may still be ending; it deletes the cache file when it does.
-            previous?.join()
+            // A cancelled export may still be ending; it deletes the cache file when it does. The
+            // wait outlives a cancel of this export, or the next one would wait for this one only.
+            withContext(NonCancellable) { previous?.join() }
+            // Cancelled while it waited: start nothing.
+            ensureActive()
             // What this export has put into MediaStore, for a cancel to delete.
             val inserted = ConcurrentLinkedQueue<Uri>()
             try {

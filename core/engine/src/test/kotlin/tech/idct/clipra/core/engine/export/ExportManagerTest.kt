@@ -299,4 +299,59 @@ class ExportManagerTest {
             events,
         )
     }
+
+    /**
+     * Two cancels in a row: export B is started and cancelled while the cancelled export A still
+     * saves its extras. B still waits for A and then starts nothing, so export C renders only
+     * once A has ended, and A's cache file cleanup can't delete C's file.
+     */
+    @Test
+    fun anExportCancelledWhileItWaitsStillHoldsTheNextOneBack() = runTest {
+        val (manager, steps) = exports()
+        val events = eventsOf(manager)
+        val tail = CompletableDeferred<Unit>()
+        // A: cancelled while it saves the extras, works on until the tail ends.
+        steps.plans["p"] = Plan(holdIn = Step.Extras, tail = tail)
+        manager.start(project("p"), ExportSettings())
+        runCurrent()
+        manager.cancel()
+        runCurrent()
+        // B: started and cancelled while A still works.
+        manager.start(project("p"), ExportSettings())
+        runCurrent()
+        manager.cancel()
+        runCurrent()
+        // C: started while A still works.
+        val third = Plan(holdIn = Step.Render)
+        steps.plans["p"] = third
+        manager.start(project("p"), ExportSettings())
+        runCurrent()
+
+        // A is still saving its extras: no second render yet.
+        assertEquals(listOf("p"), steps.renders)
+        val insertedByA = steps.inserted.toList()
+        assertEquals(2, insertedByA.size)
+        tail.complete(Unit)
+        runCurrent()
+        third.go.complete(Unit)
+        runCurrent()
+
+        assertTrue(manager.state.value is ExportState.Done)
+        // A and C rendered; B, cancelled while it waited, never did.
+        assertEquals(listOf("p", "p"), steps.renders)
+        // C's own cache file was there when it was published.
+        assertEquals(listOf(true, true), steps.renderedThere)
+        assertEquals(
+            listOf(
+                ExportEvent.Started,
+                ExportEvent.Cancelled,
+                ExportEvent.Started,
+                ExportEvent.Cancelled,
+                ExportEvent.Started,
+                ExportEvent.Finished,
+            ),
+            events,
+        )
+        assertEquals(insertedByA, steps.deleted)
+    }
 }
