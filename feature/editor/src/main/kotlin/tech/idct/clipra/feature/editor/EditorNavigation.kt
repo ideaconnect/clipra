@@ -298,6 +298,8 @@ private fun EditorRoute(
         player.play()
         while (playing) {
             withFrameNanos { }
+            // Stopped during the frame, as by Cut left (#293): the playhead is the editor's now.
+            if (!playing) break
             viewModel.seek(player.positionUs)
         }
     }
@@ -497,6 +499,16 @@ private fun EditorRoute(
         onSplit = viewModel::split,
         onDuplicate = viewModel::duplicate,
         onDelete = viewModel::delete,
+        // The cuts stop playback: Cut left moves the playhead, which playing would overwrite.
+        onCutLeft = {
+            playing = false
+            viewModel.cutLeft()
+        },
+        onCutRight = {
+            playing = false
+            viewModel.cutRight()
+        },
+        onMoveLayer = viewModel::moveLayer,
         onFreeze = viewModel::freeze,
         onReverse = {
             if (selected?.hasSpeed() == true) {

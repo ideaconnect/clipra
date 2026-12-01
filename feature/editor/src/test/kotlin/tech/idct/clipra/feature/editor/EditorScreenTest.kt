@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -42,6 +43,7 @@ import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.TextSpec
+import tech.idct.clipra.core.model.edit.MIN_CLIP_US
 import tech.idct.clipra.feature.editor.timeline.TimelineActions
 import tech.idct.clipra.feature.editor.voiceover.VoiceoverActions
 import java.util.Locale
@@ -464,6 +466,132 @@ class EditorScreenTest {
         compose.onNodeWithTag("clip:sunset").performClick()
         assertEquals("sunset", selected)
         compose.onNodeWithTag("clip-tools").assertExists()
+    }
+
+    private val cuts = listOf("quick-cut-left", "quick-split", "quick-cut-right")
+
+    private fun showQuickActions(state: () -> EditorUiState, callbacks: EditorCallbacks = noop) {
+        compose.setContent {
+            ClipraTheme {
+                EditorScreen(state = state(), playing = false, callbacks = callbacks, preview = {})
+            }
+        }
+    }
+
+    /** The quick actions (#293) are there with a selected clip, and not with the voiceover. */
+    @Test
+    fun theQuickActionsFollowTheSelection() {
+        var state by mutableStateOf(EditorUiState(project = project, loaded = true))
+        showQuickActions({ state })
+        compose.onNodeWithTag("quick-actions").assertDoesNotExist()
+
+        state = state.copy(selectedClipId = "sunset", playheadUs = 7_120_000)
+        compose.onNodeWithTag("quick-actions").assertIsDisplayed()
+        compose.onNodeWithTag("clip-tools").assertIsDisplayed()
+
+        state = state.copy(voiceover = VoiceoverState())
+        compose.onNodeWithTag("quick-actions").assertDoesNotExist()
+
+        state = state.copy(voiceover = null, selectedClipId = null)
+        compose.onNodeWithTag("quick-actions").assertDoesNotExist()
+    }
+
+    /**
+     * The cuts need the playhead a frame inside the clip, as Split does (#293); Layer order needs
+     * a second layer. Delete always works.
+     */
+    @Test
+    fun theQuickActionsAreOffWhereTheyCanDoNothing() {
+        var state by mutableStateOf(
+            EditorUiState(
+                project = project,
+                loaded = true,
+                selectedClipId = "sunset",
+                playheadUs = 7_120_000,
+            ),
+        )
+        showQuickActions({ state })
+        cuts.forEach { compose.onNodeWithTag(it).assertIsEnabled() }
+        compose.onNodeWithTag("quick-layer-order").assertIsEnabled()
+        compose.onNodeWithTag("quick-delete").assertIsEnabled()
+
+        // tram is at 9.2-13.2 s, so 7.12 s is outside it.
+        state = state.copy(selectedClipId = "tram")
+        cuts.forEach { compose.onNodeWithTag(it).assertIsNotEnabled() }
+        compose.onNodeWithTag("quick-delete").assertIsEnabled()
+
+        // Less than a frame before its end.
+        val end = project.findClip("tram")!!.second.endUs
+        state = state.copy(playheadUs = end - MIN_CLIP_US + 1)
+        cuts.forEach { compose.onNodeWithTag(it).assertIsNotEnabled() }
+        state = state.copy(playheadUs = end - MIN_CLIP_US)
+        cuts.forEach { compose.onNodeWithTag(it).assertIsEnabled() }
+
+        val oneLayer = project.copy(layers = listOf(project.layers[2]), links = emptyList())
+        state = state.copy(project = oneLayer, selectedClipId = "sunset", playheadUs = 7_120_000)
+        compose.onNodeWithTag("quick-layer-order").assertIsNotEnabled()
+        cuts.forEach { compose.onNodeWithTag(it).assertIsEnabled() }
+    }
+
+    /** Each quick action calls its own callback, named for TalkBack (#293). */
+    @Test
+    fun eachQuickActionCallsItsCallback() {
+        Locale.setDefault(Locale.US)
+        val calls = mutableListOf<String>()
+        showQuickActions(
+            {
+                EditorUiState(
+                    project = project,
+                    loaded = true,
+                    selectedClipId = "sunset",
+                    playheadUs = 7_120_000,
+                )
+            },
+            EditorCallbacks(
+                onClose = {}, onExport = {}, onTool = {}, onPlayPause = {}, onUndo = {},
+                onRedo = {}, onPickVisual = {}, onPickAudio = {}, onPickReplacement = {},
+                onSplit = { calls += "split" }, onDuplicate = {}, onDelete = { calls += "delete" },
+                onFreeze = {}, onExtract = {}, onLayers = {}, onCrop = {}, onDismissMessage = {},
+                timeline = noop.timeline,
+                onCutLeft = { calls += "cut left" },
+                onCutRight = { calls += "cut right" },
+                onMoveLayer = { layer, to -> calls += "move $layer to $to" },
+            ),
+        )
+
+        compose.onNodeWithContentDescription("Cut left: remove the part before the playhead")
+            .performClick()
+        compose.onNodeWithTag("quick-split").assertContentDescriptionEquals("Split").performClick()
+        compose.onNodeWithContentDescription("Cut right: remove the part after the playhead")
+            .performClick()
+        compose.onNodeWithTag("quick-delete").assertContentDescriptionEquals("Delete")
+            .performClick()
+        // sunset is on L3, so its layer can go either way: to L4 (index 3) or L2 (index 1).
+        compose.onNodeWithContentDescription("Layer order").performClick()
+        compose.onNodeWithText("Move layer up").performClick()
+        compose.onNodeWithContentDescription("Layer order").performClick()
+        compose.onNodeWithText("Move layer down").performClick()
+        assertEquals(
+            listOf("cut left", "split", "cut right", "delete", "move L3 to 3", "move L3 to 1"),
+            calls,
+        )
+    }
+
+    /** The top layer's clip can only go down, and L1's only up (#293). */
+    @Test
+    fun layerOrderOffersTheWaysThereAre() {
+        var selected by mutableStateOf("cap")
+        showQuickActions({
+            EditorUiState(project = project, loaded = true, selectedClipId = selected)
+        })
+        compose.onNodeWithTag("quick-layer-order").performClick()
+        compose.onNodeWithTag("quick-layer-up").assertIsNotEnabled()
+        compose.onNodeWithTag("quick-layer-down").assertIsEnabled().performClick()
+
+        selected = "guitar"
+        compose.onNodeWithTag("quick-layer-order").performClick()
+        compose.onNodeWithTag("quick-layer-up").assertIsEnabled()
+        compose.onNodeWithTag("quick-layer-down").assertIsNotEnabled()
     }
 
     private fun showVoiceover(panel: VoiceoverState, actions: VoiceoverActions? = null) {

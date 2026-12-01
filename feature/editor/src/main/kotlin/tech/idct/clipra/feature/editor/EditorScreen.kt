@@ -115,12 +115,17 @@ class EditorCallbacks(
     /** Adds an adjustment clip (#23) at the playhead. */
     val onAddAdjustment: () -> Unit = {},
     val voiceover: VoiceoverActions = VoiceoverActions({}, {}, {}, {}),
+    /** Cut left and Cut right (#293) on the selected clip, at the playhead. */
+    val onCutLeft: () -> Unit = {},
+    val onCutRight: () -> Unit = {},
+    /** Moves a layer to [toIndex] (0 = L1), from the quick actions' Layer order (#293). */
+    val onMoveLayer: (layerId: String, toIndex: Int) -> Unit = { _, _ -> },
 )
 
 /**
  * The phone editor (Editor board): header with close and Export, the preview, the transport
  * (timecode, play, undo, redo, keyframe), the timeline and the tool strip, which swaps to the
- * clip tools while a clip is selected.
+ * clip tools while a clip is selected, with the quick actions above them (#293).
  */
 @Composable
 fun EditorScreen(
@@ -192,6 +197,7 @@ fun EditorScreen(
             if (voiceover != null) {
                 VoiceoverPanel(voiceover, callbacks.voiceover)
             } else {
+                state.selectedClipId?.let { QuickActions(project, it, state.playheadUs, callbacks) }
                 Tools(state.selectedClipId != null, callbacks)
             }
         }
