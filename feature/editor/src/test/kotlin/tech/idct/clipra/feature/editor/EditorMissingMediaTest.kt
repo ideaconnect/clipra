@@ -294,7 +294,7 @@ class EditorMissingMediaTest {
 
         val newId = asked.asset.id
         val state = editor.awaitState {
-            it.project!!.asset(id) == null && newId !in it.missingMedia
+            it.project!!.asset(id) == null && it.missingMedia.isEmpty()
         }
         val relinked = state.project!!
         assertEquals(listOf(newId), relinked.media.map { it.id })

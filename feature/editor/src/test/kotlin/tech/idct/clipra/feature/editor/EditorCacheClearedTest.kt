@@ -156,10 +156,8 @@ class EditorCacheClearedTest {
         val first = editor()
         first.awaitState { it.makingProxies }
         // Back from the background, as each resume does, then opened once more.
-        first.recheckMedia()
-        settle()
-        editor().awaitState { it.makingProxies }
-        settle()
+        restored { first.recheckMedia() }
+        restored { editor().awaitState { it.loaded } }
 
         assertEquals(1, work.works("tram").size)
         assertEquals(1, work.works("alfama").size)
@@ -184,7 +182,7 @@ class EditorCacheClearedTest {
     @Test
     fun openingTheProjectMakesTheThumbnailsTheCacheLost() {
         editor().awaitState { it.loaded }
-        settle()
+        awaitThumbnail()
 
         assertTrue(cache.thumbnail("stamp").exists())
     }
@@ -227,6 +225,27 @@ class EditorCacheClearedTest {
             shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(10)
         }
+        background.awaitIdle()
+    }
+
+    /** Waits until the photo's thumbnail exists, as [awaitState] waits for state. */
+    private fun awaitThumbnail() {
+        repeat(500) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (cache.thumbnail("stamp").exists()) return
+            Thread.sleep(10)
+        }
+        error("The editor never made the thumbnail again")
+    }
+
+    /**
+     * Runs [start], then waits until the restore it starts has ended. The restore makes the
+     * photo's thumbnail again, so the thumbnail is deleted first.
+     */
+    private fun restored(start: () -> Unit) {
+        cache.thumbnail("stamp").delete()
+        start()
+        awaitThumbnail()
         background.awaitIdle()
     }
 
