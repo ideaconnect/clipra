@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tech.idct.clipra.core.model.CaptionSpec
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Layer
@@ -14,6 +15,8 @@ import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.TextSpec
+import tech.idct.clipra.core.model.Word
+import kotlin.math.roundToLong
 
 class ClipCommandsTest {
     private val sec = 1_000_000L
@@ -66,12 +69,60 @@ class ClipCommandsTest {
         links = listOf(LinkGroup("g1", listOf("sunset", "cap"))),
     )
 
+    /** [text] said from [fromS] to [toS] seconds after its caption's start. */
+    private fun word(text: String, fromS: Double, toS: Double) =
+        Word(text, (fromS * sec).roundToLong(), (toS * sec).roundToLong())
+
+    private fun caption(id: String, startS: Double, endS: Double, vararg words: Word) = Clip(
+        id = id,
+        type = ClipType.Caption,
+        startUs = (startS * sec).roundToLong(),
+        durationUs = ((endS - startS) * sec).roundToLong(),
+        caption = CaptionSpec(words.toList()),
+    )
+
+    // L1: talk (10-20 s, media 0-10 s), then tram (20-22 s). L2: talk's Auto captions, one link
+    // group: c0 (10-11.5 s), c1 (11.5-13 s; "it" at 12.7 s, shown until 13 s), c2 (13-15 s).
+    private val captioned = Project(
+        id = "c",
+        name = "Interview",
+        media = listOf(
+            MediaAsset("talk", "content://4", MediaKind.Video, durationUs = 30 * sec),
+            MediaAsset("tram", "content://2", MediaKind.Video, durationUs = 3 * sec),
+        ),
+        layers = listOf(
+            Layer(
+                "L1",
+                clips = listOf(
+                    video("talk", 10 * sec, 10 * sec).copy(source = MediaRef("talk", 0, 10 * sec)),
+                    video("tram", 20 * sec, 2 * sec).copy(source = MediaRef("tram", 0, 2 * sec)),
+                ),
+            ),
+            Layer(
+                "L2",
+                clips = listOf(
+                    caption("c0", 10.0, 11.5, word("Hi", 0.0, 0.5)),
+                    caption(
+                        "c1",
+                        11.5,
+                        13.0,
+                        word("We", 0.0, 0.4),
+                        word("made", 0.4, 0.8),
+                        word("it", 1.2, 1.4),
+                    ),
+                    caption("c2", 13.0, 15.0, word("Finally", 0.0, 0.9), word("here", 0.9, 1.6)),
+                ),
+            ),
+        ),
+        links = listOf(LinkGroup("g1", listOf("talk", "c0", "c1", "c2"))),
+    )
+
     /** Applies through the history and checks that undo and redo give back both projects. */
-    private fun applyAndCheckInverse(command: EditCommand): Project {
-        val history = EditHistory(project)
+    private fun applyAndCheckInverse(command: EditCommand, on: Project = project): Project {
+        val history = EditHistory(on)
         val edited = history.apply(command)
         assertTrue(history.canUndo)
-        assertEquals(project, history.undo())
+        assertEquals(on, history.undo())
         assertTrue(history.canRedo)
         assertEquals(edited, history.redo())
         return edited
@@ -102,6 +153,176 @@ class ClipCommandsTest {
     @Test
     fun splitsTooCloseToAnEdgeAreRefused() {
         assertThrows(EditRejected::class.java) { SplitClip("sunset", atUs = 10_000).apply(project) }
+    }
+
+    /**
+     * Each linked caption goes with the part it plays in (#293): one before the cut stays with
+     * the left part, one after it goes with the right part, and one across it is cut too.
+     */
+    @Test
+    fun splitHandsEachLinkedCaptionToThePartItPlaysIn() {
+        val edited = applyAndCheckInverse(
+            SplitClip("talk", atUs = 12_500_000, newId = ids("talk-2", "c1-2", "g2")),
+            on = captioned,
+        )
+
+        assertEquals(setOf("c0", "c1"), edited.linkedPartners("talk"))
+        assertEquals(setOf("c1-2", "c2"), edited.linkedPartners("talk-2"))
+        // c1 is cut at 12.5 s: "it" (12.7 s) goes right, 0.2 s into its part.
+        assertEquals(listOf("We", "made"), edited.clip("c1").caption!!.words.map { it.text })
+        assertEquals(listOf(word("it", 0.2, 0.4)), edited.clip("c1-2").caption!!.words)
+        assertEquals(13 * sec, edited.clip("c2").startUs)
+        // So the caption after the cut moves with the right part, and the one before stays.
+        val moved = MoveClip("talk-2", startUs = 30 * sec).apply(edited)
+        assertEquals(30_500_000L, moved.clip("c2").startUs)
+        assertEquals(10 * sec, moved.clip("c0").startUs)
+    }
+
+    /** A caption part a split leaves without words goes (#293): here c1's 0.05 s after "it". */
+    @Test
+    fun aCaptionPartLeftWithoutWordsGoes() {
+        val edited = applyAndCheckInverse(
+            SplitClip("talk", atUs = 12_950_000, newId = ids("talk-2", "c1-2", "g2")),
+            on = captioned,
+        )
+
+        assertEquals(null, edited.findClip("c1-2"))
+        assertEquals(listOf("We", "made", "it"), edited.clip("c1").caption!!.words.map { it.text })
+        assertEquals(12_950_000L, edited.clip("c1").endUs)
+        assertEquals(setOf("c2"), edited.linkedPartners("talk-2"))
+    }
+
+    /**
+     * A linked clip that the cut misses by less than [MIN_CLIP_US] isn't cut: it goes with the
+     * part it mostly plays in (#293).
+     */
+    @Test
+    fun aPartnerTheCutBarelyMissesGoesWithThePartItMostlyPlaysIn() {
+        val edited = SplitClip("talk", atUs = 13_020_000, newId = ids("talk-2", "g2"))
+            .apply(captioned)
+
+        assertEquals(setOf("c0", "c1"), edited.linkedPartners("talk"))
+        assertEquals(setOf("c2"), edited.linkedPartners("talk-2"))
+        assertEquals(13 * sec, edited.clip("c2").startUs)
+        assertEquals(2 * sec, edited.clip("c2").durationUs)
+    }
+
+    @Test
+    fun aClipCanBeSplitOnlyAFrameInsideIt() {
+        val talk = captioned.clip("talk")
+        assertTrue(talk.canSplitAt(12_500_000))
+        assertTrue(talk.canSplitAt(10 * sec + MIN_CLIP_US))
+        assertTrue(talk.canSplitAt(20 * sec - MIN_CLIP_US))
+        assertFalse(talk.canSplitAt(10 * sec + MIN_CLIP_US - 1))
+        assertFalse(talk.canSplitAt(20 * sec - MIN_CLIP_US + 1))
+        assertFalse(talk.canSplitAt(5 * sec))
+        assertFalse(talk.canSplitAt(21 * sec))
+    }
+
+    /**
+     * Cut left with ripple (#293): the part before 12.5 s goes with c0 and c1's first part; what
+     * is left, its captions and the rest of L1 move 2.5 s earlier.
+     */
+    @Test
+    fun cutLeftRemovesThePartBeforeAndClosesTheGap() {
+        val edited = applyAndCheckInverse(
+            CutClip("talk", 12_500_000, Edge.Start, newId = ids("talk-2", "c1-2", "g2")),
+            on = captioned,
+        )
+
+        assertEquals(null, edited.findClip("talk"))
+        assertEquals(null, edited.findClip("c0"))
+        assertEquals(null, edited.findClip("c1"))
+        val kept = edited.clip("talk-2")
+        assertEquals(10 * sec, kept.startUs)
+        assertEquals(7_500_000L, kept.durationUs)
+        assertEquals(MediaRef("talk", 2_500_000, 10 * sec), kept.source)
+        // "it" plays at the same moment of the video as before, so does c2.
+        assertEquals(10 * sec, edited.clip("c1-2").startUs)
+        assertEquals(listOf("it"), edited.clip("c1-2").caption!!.words.map { it.text })
+        assertEquals(10_500_000L, edited.clip("c2").startUs)
+        assertEquals(setOf("c1-2", "c2"), edited.linkedPartners("talk-2"))
+        assertEquals(17_500_000L, edited.clip("tram").startUs)
+    }
+
+    @Test
+    fun cutLeftWithoutRippleLeavesTheRestWhereItIs() {
+        val edited = applyAndCheckInverse(
+            CutClip(
+                "talk",
+                12_500_000,
+                Edge.Start,
+                ripple = false,
+                newId = ids("talk-2", "c1-2", "g2"),
+            ),
+            on = captioned,
+        )
+
+        assertEquals(null, edited.findClip("talk"))
+        assertEquals(null, edited.findClip("c0"))
+        assertEquals(null, edited.findClip("c1"))
+        assertEquals(12_500_000L, edited.clip("talk-2").startUs)
+        assertEquals(12_500_000L, edited.clip("c1-2").startUs)
+        assertEquals(13 * sec, edited.clip("c2").startUs)
+        assertEquals(setOf("c1-2", "c2"), edited.linkedPartners("talk-2"))
+        assertEquals(20 * sec, edited.clip("tram").startUs)
+    }
+
+    /**
+     * Cut right with ripple (#293): the part after 12.5 s goes with c1's second part and c2; the
+     * clip keeps its id and its first captions, and tram closes the gap.
+     */
+    @Test
+    fun cutRightRemovesThePartAfterAndClosesTheGap() {
+        val edited = applyAndCheckInverse(
+            CutClip("talk", 12_500_000, Edge.End, newId = ids("talk-2", "c1-2", "g2")),
+            on = captioned,
+        )
+
+        assertEquals(null, edited.findClip("talk-2"))
+        assertEquals(null, edited.findClip("c1-2"))
+        assertEquals(null, edited.findClip("c2"))
+        val kept = edited.clip("talk")
+        assertEquals(10 * sec, kept.startUs)
+        assertEquals(2_500_000L, kept.durationUs)
+        assertEquals(setOf("c0", "c1"), edited.linkedPartners("talk"))
+        assertEquals(listOf("We", "made"), edited.clip("c1").caption!!.words.map { it.text })
+        assertEquals(12_500_000L, edited.clip("tram").startUs)
+    }
+
+    @Test
+    fun cutRightWithoutRippleLeavesTheGap() {
+        val edited = applyAndCheckInverse(
+            CutClip(
+                "talk",
+                12_500_000,
+                Edge.End,
+                ripple = false,
+                newId = ids("talk-2", "c1-2", "g2"),
+            ),
+            on = captioned,
+        )
+
+        assertEquals(null, edited.findClip("talk-2"))
+        assertEquals(null, edited.findClip("c2"))
+        assertEquals(12_500_000L, edited.clip("talk").endUs)
+        assertEquals(setOf("c0", "c1"), edited.linkedPartners("talk"))
+        assertEquals(20 * sec, edited.clip("tram").startUs)
+    }
+
+    /** The cuts follow Split's rule, and a locked layer refuses them as it does Split. */
+    @Test
+    fun cutsAreRefusedWhereSplitIs() {
+        for (edge in Edge.entries) {
+            assertThrows(EditRejected::class.java) {
+                CutClip("talk", 10 * sec + MIN_CLIP_US - 1, edge).apply(captioned)
+            }
+            val locked = SetLayerLocked("L2", true).apply(captioned)
+            val refused = assertThrows(EditRejected::class.java) {
+                CutClip("talk", 12_500_000, edge).apply(locked)
+            }
+            assertEquals(EditRejected.Reason.LayerLocked, refused.reason)
+        }
     }
 
     @Test

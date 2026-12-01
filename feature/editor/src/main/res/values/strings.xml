@@ -53,6 +53,10 @@
     <string name="editor_tool_reverse">Reverse</string>
     <string name="editor_tool_extract">Extract</string>
     <string name="editor_tool_replace">Replace</string>
+    <!-- The quick actions on a selected clip (#293); the cuts say which part goes -->
+    <string name="editor_quick_layer_order">Layer order</string>
+    <string name="editor_quick_cut_left">Cut left: remove the part before the playhead</string>
+    <string name="editor_quick_cut_right">Cut right: remove the part after the playhead</string>
     <string name="editor_message_locked">That layer is locked</string>
     <string name="editor_message_no_room">There\'s another clip in the way</string>
     <string name="editor_message_out_of_range">Can\'t do that here</string>
