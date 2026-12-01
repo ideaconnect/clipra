@@ -28,6 +28,14 @@ import kotlin.math.roundToLong
 /** The shortest a clip can get by trimming or splitting: about one frame at 30 fps. */
 const val MIN_CLIP_US: Long = 33_334
 
+/**
+ * Whether the clip can be split at [atUs] (timeline time): at least [MIN_CLIP_US] inside it
+ * from both edges. Split, Cut left and Cut right follow this rule, and the editor offers them
+ * only where it holds (#293).
+ */
+fun Clip.canSplitAt(atUs: Long): Boolean =
+    atUs - startUs >= MIN_CLIP_US && endUs - atUs >= MIN_CLIP_US
+
 /** A random id for clips, layers and link groups. */
 fun randomId(): String = UUID.randomUUID().toString()
 
@@ -57,8 +65,11 @@ internal fun Clip.played(fromUs: Long, toUs: Long): Clip {
 }
 
 /**
- * Splits a clip at [atUs] into two, and its linked partners with it. The right parts get new ids
- * and a new link group of their own.
+ * Splits a clip at [atUs] into two, and its linked partners with it. Partners across the cut are
+ * cut too; one the cut misses goes with the part it mostly plays in, so a caption after the cut
+ * moves and goes with the right part (#293). The right parts get new ids (the clip's right part
+ * the first one [newId] returns) and a link group of their own. A caption part left without
+ * words goes.
  */
 class SplitClip(
     private val clipId: String,
@@ -68,15 +79,16 @@ class SplitClip(
     override fun apply(project: Project): Project {
         val (layer, clip) = project.clipWithLayer(clipId)
         layer.requireUnlocked()
-        if (atUs - clip.startUs < MIN_CLIP_US || clip.endUs - atUs < MIN_CLIP_US) {
-            throw EditRejected(EditRejected.Reason.OutOfRange)
-        }
-        val partners = project.linkedPartners(clipId)
+        if (!clip.canSplitAt(atUs)) throw EditRejected(EditRejected.Reason.OutOfRange)
+        val (across, missed) = project.linkedPartners(clipId)
             .mapNotNull { project.findClip(it)?.second }
-            .filter { atUs - it.startUs >= MIN_CLIP_US && it.endUs - atUs >= MIN_CLIP_US }
+            .partition { it.canSplitAt(atUs) }
+        // Mostly after the cut: its middle is there.
+        val after = missed.filter { it.startUs + it.endUs >= 2 * atUs }.map { it.id }.toSet()
         var edited = project
         val rightIds = mutableListOf<String>()
-        for (piece in listOf(clip) + partners) {
+        val wordless = mutableSetOf<String>()
+        for (piece in listOf(clip) + across) {
             val pieceLayer = project.clipWithLayer(piece.id).first.requireUnlocked()
             val (left, right) = piece.splitAt(atUs, newId())
             edited = edited.replaceClip(left).updateLayer(pieceLayer.id) { it.withClip(right) }
@@ -89,8 +101,21 @@ class SplitClip(
                     )
             }
             rightIds += right.id
+            // A caption part without words, such as the time a caption stays up after its last
+            // word, has nothing to show (#293).
+            wordless += listOf(left, right).filter { it.caption?.words?.isEmpty() == true }
+                .map { it.id }
         }
-        return if (rightIds.size > 1) edited.addLink(newId(), rightIds) else edited
+        if (after.isNotEmpty()) {
+            val links = edited.links.map { group ->
+                if (clipId !in group.clipIds) return@map group
+                group.copy(clipIds = group.clipIds - after)
+            }
+            edited = edited.copy(links = links.filter { it.clipIds.size > 1 })
+        }
+        val group = rightIds + after
+        if (group.size > 1) edited = edited.addLink(newId(), group)
+        return if (wordless.isEmpty()) edited else edited.removeClips(wordless)
     }
 
     private fun Clip.splitAt(atUs: Long, rightId: String): Pair<Clip, Clip> {
@@ -135,6 +160,33 @@ data class DeleteClip(val clipId: String, val ripple: Boolean = true) : EditComm
         }.map { it.id }.toSet()
         val withPartners = later + later.flatMap { removed.linkedPartners(it) }
         return removed.shiftClips(withPartners, -clip.durationUs)
+    }
+}
+
+/**
+ * Cut left ([Edge.Start]) and Cut right ([Edge.End]) (#293): removes the part of a clip before or
+ * after [atUs], with the matching parts of its linked partners, as one undo step. It is
+ * [SplitClip] there, then [DeleteClip] of that part, with [ripple] as Delete has it: Cut left
+ * moves what is left of the clip, and the rest of its layer, earlier by the length removed. The
+ * part kept after Cut left gets the first id [newId] returns; after Cut right it keeps the clip's
+ * id.
+ */
+class CutClip(
+    private val clipId: String,
+    private val atUs: Long,
+    private val edge: Edge,
+    private val ripple: Boolean = true,
+    private val newId: () -> String = ::randomId,
+) : EditCommand {
+    override fun apply(project: Project): Project {
+        var rightId: String? = null
+        val split = SplitClip(clipId, atUs) {
+            newId().also { if (rightId == null) rightId = it }
+        }.apply(project)
+        val gone = if (edge == Edge.Start) clipId else rightId!!
+        // A caption part without words is gone already.
+        if (split.findClip(gone) == null) return split
+        return DeleteClip(gone, ripple).apply(split)
     }
 }
 
