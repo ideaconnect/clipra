@@ -6,7 +6,7 @@ Guidance for Claude (and any contributor) working in this repository.
 
 Clipra is an Android video editor for phones and tablets that competes with Filmora and CapCut. Promise: **no account, no upload, no watermark**. All AI runs on the device (Whisper captions, voice cleanup, cutout, face tracking, reframe). The app is free with **two fullscreen ads per export**; **Clipra Pro** is a one-time 10 PLN Google Play purchase that removes them. Nothing else is behind Pro.
 
-Status: design complete, implementation not started. The plan is a set of issues in this repo, tracked in GitHub Project 6 "ClipraPlan" (https://github.com/orgs/ideaconnect/projects/6).
+Status: the app is built and 0.1.0 was its first release. The open work is a set of issues in this repo, tracked in GitHub Project 6 "ClipraPlan" (https://github.com/orgs/ideaconnect/projects/6).
 
 ## Repository map
 

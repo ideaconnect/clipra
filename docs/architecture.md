@@ -1,6 +1,6 @@
 # Clipra architecture
 
-Status: proposed. Decisions marked **(spike)** must be confirmed by the spikes in milestone M0 before the dependent work starts.
+This document describes the app as built. The decisions behind it are recorded in `docs/adr/`, and the spike reports are in `docs/spikes/`.
 
 ## 1. Platform
 
@@ -223,7 +223,7 @@ Downloads run in WorkManager with a Wi-Fi-only constraint by default, resume aft
 | Timeline scroll and scrub | 60 fps with 6 layers on proxies |
 | Preview playback | real time at 1080p with 3 video layers and 2 effects |
 | Export 1080p30, 42 s, 3 layers | under 120 s |
-| Whisper base on 42 s of speech | under 20 s **(spike)** |
+| Whisper base on 42 s of speech | under 20 s |
 | A reversed layer (#229) | the preview in real time, a picture in picture reversed over a full-frame layer, and the export of the three layers above with the middle one reversed under 120 s |
 | Person cutout (#49) | real time at 1080p, cut out over the layer below and with the background blurred |
 
