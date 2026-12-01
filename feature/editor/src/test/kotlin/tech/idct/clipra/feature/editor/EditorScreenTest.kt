@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -592,6 +594,136 @@ class EditorScreenTest {
         compose.onNodeWithTag("quick-layer-order").performClick()
         compose.onNodeWithTag("quick-layer-up").assertIsEnabled()
         compose.onNodeWithTag("quick-layer-down").assertIsNotEnabled()
+    }
+
+    /** Closing the clip tools opens the main tools at their start, not where they were left (#295). */
+    @Test
+    fun toolStripOpensAtAddAfterTheClipTools() {
+        var selected by mutableStateOf<String?>("sunset")
+        compose.setContent {
+            ClipraTheme {
+                EditorScreen(
+                    state = EditorUiState(
+                        project = project,
+                        loaded = true,
+                        selectedClipId = selected,
+                    ),
+                    playing = false,
+                    callbacks = EditorCallbacks(
+                        onClose = {}, onExport = {}, onTool = {}, onPlayPause = {}, onUndo = {},
+                        onRedo = {}, onPickVisual = {}, onPickAudio = {}, onPickReplacement = {},
+                        onSplit = {
+                        }, onDuplicate = {}, onDelete = {}, onFreeze = {}, onExtract = {},
+                        onLayers = {}, onCrop = {}, onDismissMessage = {},
+                        timeline = TimelineActions({
+                        }, {}, { selected = it }, { _, _, _ -> }, { _, _, _ -> }, {}),
+                    ),
+                    preview = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Delete").performScrollTo()
+        compose.onNodeWithText("Split").assertIsNotDisplayed()
+        compose.onNodeWithContentDescription("Close clip tools").performClick()
+        compose.onNodeWithText("Add").assertIsDisplayed()
+    }
+
+    /** Selecting a clip opens the clip tools at their start, not where they were left (#295). */
+    @Test
+    fun toolStripOpensAtSplitAfterTheMainTools() {
+        var selected by mutableStateOf<String?>(null)
+        compose.setContent {
+            ClipraTheme {
+                EditorScreen(
+                    state = EditorUiState(
+                        project = project,
+                        loaded = true,
+                        selectedClipId = selected,
+                    ),
+                    playing = false,
+                    callbacks = EditorCallbacks(
+                        onClose = {}, onExport = {}, onTool = {}, onPlayPause = {}, onUndo = {},
+                        onRedo = {}, onPickVisual = {}, onPickAudio = {}, onPickReplacement = {},
+                        onSplit = {
+                        }, onDuplicate = {}, onDelete = {}, onFreeze = {}, onExtract = {},
+                        onLayers = {}, onCrop = {}, onDismissMessage = {},
+                        timeline = TimelineActions({
+                        }, {}, { selected = it }, { _, _, _ -> }, { _, _, _ -> }, {}),
+                    ),
+                    preview = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Masks").performScrollTo()
+        compose.onNodeWithText("Add").assertIsNotDisplayed()
+        compose.onNodeWithTag("clip:sunset").performClick()
+        compose.onNodeWithText("Split").assertIsDisplayed()
+    }
+
+    /** The clip tools open at their start again, even after being scrolled before (#295). */
+    @Test
+    fun toolStripOpensAtSplitAfterReselectingTheClip() {
+        var selected by mutableStateOf<String?>("sunset")
+        compose.setContent {
+            ClipraTheme {
+                EditorScreen(
+                    state = EditorUiState(
+                        project = project,
+                        loaded = true,
+                        selectedClipId = selected,
+                    ),
+                    playing = false,
+                    callbacks = EditorCallbacks(
+                        onClose = {}, onExport = {}, onTool = {}, onPlayPause = {}, onUndo = {},
+                        onRedo = {}, onPickVisual = {}, onPickAudio = {}, onPickReplacement = {},
+                        onSplit = {
+                        }, onDuplicate = {}, onDelete = {}, onFreeze = {}, onExtract = {},
+                        onLayers = {}, onCrop = {}, onDismissMessage = {},
+                        timeline = TimelineActions({
+                        }, {}, { selected = it }, { _, _, _ -> }, { _, _, _ -> }, {}),
+                    ),
+                    preview = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Delete").performScrollTo()
+        compose.onNodeWithText("Split").assertIsNotDisplayed()
+        compose.onNodeWithContentDescription("Close clip tools").performClick()
+        compose.onNodeWithTag("clip:sunset").performClick()
+        compose.onNodeWithText("Split").assertIsDisplayed()
+    }
+
+    /** The main tools open at their start again, even after being scrolled before (#295). */
+    @Test
+    fun toolStripOpensAtAddAfterClosingTheClipTools() {
+        var selected by mutableStateOf<String?>(null)
+        compose.setContent {
+            ClipraTheme {
+                EditorScreen(
+                    state = EditorUiState(
+                        project = project,
+                        loaded = true,
+                        selectedClipId = selected,
+                    ),
+                    playing = false,
+                    callbacks = EditorCallbacks(
+                        onClose = {}, onExport = {}, onTool = {}, onPlayPause = {}, onUndo = {},
+                        onRedo = {}, onPickVisual = {}, onPickAudio = {}, onPickReplacement = {},
+                        onSplit = {
+                        }, onDuplicate = {}, onDelete = {}, onFreeze = {}, onExtract = {},
+                        onLayers = {}, onCrop = {}, onDismissMessage = {},
+                        timeline = TimelineActions({
+                        }, {}, { selected = it }, { _, _, _ -> }, { _, _, _ -> }, {}),
+                    ),
+                    preview = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Masks").performScrollTo()
+        compose.onNodeWithText("Add").assertIsNotDisplayed()
+        compose.onNodeWithTag("clip:sunset").performClick()
+        compose.onNodeWithContentDescription("Close clip tools").performClick()
+        compose.onNodeWithText("Add").assertIsDisplayed()
     }
 
     private fun showVoiceover(panel: VoiceoverState, actions: VoiceoverActions? = null) {
