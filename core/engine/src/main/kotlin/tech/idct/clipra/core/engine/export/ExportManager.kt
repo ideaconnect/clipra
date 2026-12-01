@@ -9,7 +9,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -17,7 +19,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tech.idct.clipra.core.engine.media.Cutouts
 import tech.idct.clipra.core.engine.media.MediaCache
 import tech.idct.clipra.core.engine.media.VoiceCleaner
@@ -29,6 +33,7 @@ import tech.idct.clipra.core.model.export.ExportSettings
 import tech.idct.clipra.core.model.export.ExportWork
 import tech.idct.clipra.core.model.export.TimeLeft
 import java.text.Normalizer
+import java.util.concurrent.ConcurrentLinkedQueue
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.roundToInt
@@ -87,17 +92,28 @@ enum class ExportEvent { Started, Finished, Failed, Cancelled }
 /**
  * Runs exports in the app's scope, so they carry on when the screen goes or the app is in the
  * background (the export service keeps the process alive). One export at a time.
+ *
+ * Cancel saves nothing (#287): the state is [ExportState.Idle] at once, and the cancelled export
+ * deletes every file it has put into MediaStore. It writes no state, event or progress after the
+ * cancel, not even when a step of it fails then. A new export starts its work only once the
+ * cancelled one has ended, so the two never share the render's cache file.
  */
 @Singleton
-class ExportManager @Inject constructor(
-    @param:ApplicationContext private val context: Context,
-    cache: MediaCache,
-    voices: VoiceCleaner,
-    cutouts: Cutouts,
+class ExportManager internal constructor(
+    private val steps: ExportSteps,
+    private val scope: CoroutineScope,
 ) {
-    private val renderer = ExportRenderer(context, cache, voices, cutouts)
-    private val extras = ExportExtras(context)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        cache: MediaCache,
+        voices: VoiceCleaner,
+        cutouts: Cutouts,
+    ) : this(
+        DefaultExportSteps(context, cache, voices, cutouts),
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    )
+
     private val mutableState = MutableStateFlow<ExportState>(ExportState.Idle)
     private val mutableEvents = MutableSharedFlow<ExportEvent>(extraBufferCapacity = 8)
     private val progressVisible = MutableStateFlow(false)
@@ -134,33 +150,40 @@ class ExportManager @Inject constructor(
         )
         mutableState.value = running
         mutableEvents.tryEmit(ExportEvent.Started)
-        gate = PauseGate()
+        val gate = PauseGate().also { this.gate = it }
         runningMs = 0
         resumedAt = SystemClock.elapsedRealtime()
         // Time left follows the work, not the time: a 4K stretch is slower than photos (#183).
         timeLeft = TimeLeft(ExportWork(project, size)::share)
+        val previous = job
         job = scope.launch {
+            // A cancelled export may still be ending; it deletes the cache file when it does.
+            previous?.join()
+            // What this export has put into MediaStore, for a cancel to delete.
+            val inserted = ConcurrentLinkedQueue<Uri>()
             try {
-                val rendered = renderer.render(project, settings, gate) { progress ->
-                    onProgress(progress)
+                val rendered = steps.render(project, settings, gate) { progress ->
+                    // Once cancelled, the state may be the next export's.
+                    if (isActive) onProgress(progress)
                 }
                 val size = rendered.file.length()
                 val uri: Uri
                 val name: String
                 val saved: List<SavedExtra>
                 try {
-                    uri = renderer.publish(rendered.file, running.fileName)
+                    uri = steps.publish(rendered.file, running.fileName) { inserted.add(it) }
                     // MediaStore adds a number when the name is taken; the extras follow it.
-                    name = extras.displayName(uri) ?: running.fileName
-                    saved = extras.save(
+                    name = steps.displayName(uri) ?: running.fileName
+                    saved = steps.saveExtras(
                         project,
                         settings,
                         rendered.file,
                         name.substringBeforeLast('.'),
-                    ) { renderer.cover(project, settings) }
+                    ) { inserted.add(it) }
                 } finally {
                     rendered.file.delete()
                 }
+                ensureActive()
                 mutableState.value = ExportState.Done(
                     projectId = project.id,
                     uri = uri.toString(),
@@ -176,12 +199,27 @@ class ExportManager @Inject constructor(
                     leftOutClips = rendered.leftOutClips,
                 )
                 mutableEvents.tryEmit(ExportEvent.Finished)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failed: ExportFailedException) {
-                fail(project.id, failed.failure, failed)
             } catch (e: Exception) {
-                fail(project.id, ExportFailure.Other, e)
+                // A step that fails after the cancel: the export was cancelled, not failed.
+                ensureActive()
+                when (e) {
+                    is CancellationException -> throw e
+                    is ExportFailedException -> fail(project.id, e.failure, e)
+                    else -> fail(project.id, ExportFailure.Other, e)
+                }
+            } finally {
+                if (!isActive) withContext(NonCancellable) { delete(inserted) }
+            }
+        }
+    }
+
+    /** Deletes the files of a cancelled export from MediaStore, each on its own. */
+    private suspend fun delete(inserted: Collection<Uri>) {
+        for (uri in inserted) {
+            try {
+                steps.delete(uri)
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't delete $uri of a cancelled export", e)
             }
         }
     }
