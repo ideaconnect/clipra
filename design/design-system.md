@@ -42,6 +42,7 @@ Values are in `tokens.json`. This page explains how they are used. Units: phone 
 | Bottom nav (phone home) | 3 items, 56 high, active item has a `#2B2716` pill behind the icon |
 | Tool rail (tablet) | 72 wide, icon over label, active item `#2B2716` tile |
 | Toolbar (phone editor) | Horizontally scrolling 60×60 icon over label tools; a selected clip swaps the toolbar for clip tools with a close button on the left |
+| Quick actions bar (phone editor, #293) | A 48 high row between the timeline and the clip tools while a clip is selected: 48 dp icon-only buttons, Layer order on the left (a menu with Move layer up and Move layer down), Cut left, Split and Cut right in the middle, Delete on the right. Buttons that can do nothing there are off, in the disabled text colour. No board |
 
 ## Timeline
 

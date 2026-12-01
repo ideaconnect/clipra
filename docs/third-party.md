@@ -35,7 +35,7 @@ The fonts are the variable TTFs from the google/fonts repository, bundled in `co
 
 Settings > Open-source licenses lists these components and shows their license texts, kept in `feature/settings/src/main/assets/licenses` (Apache-2.0 from apache.org; the MIT and BSD texts from whisper.cpp v1.9.5, ONNX Runtime v1.31.0, DeepFilterNet at the pinned model commit and the vendored RNNoise) and, for the fonts, `core/designsystem/src/main/assets/licenses`.
 
-The icons are drawn from the design's own SVGs (`design/static/`), so they carry no third-party license. The About screen's coffee cup, globe, heart and envelope (#284) have no board; they are drawn for Clipra in the same style, so they carry none either.
+The icons are drawn from the design's own SVGs (`design/static/`), so they carry no third-party license. The About screen's coffee cup, globe, heart and envelope (#284) and the editor's cut left and cut right (#293) have no board; they are drawn for Clipra in the same style, so they carry none either.
 
 The IDCT logo on the About screen (`feature/settings/src/main/res/drawable/settings_idct_logo.xml`, made from IDCT's own SVG) is IDCT's mark. It is not covered by the Apache License, which grants no rights to trademarks (section 6); IDCT Bartosz Pachołek keeps all rights to it. The support buttons beside it link to Buy Me a Coffee and GitHub Sponsors and use their colours; no code or graphics of theirs ship in the app.
 
@@ -61,6 +61,6 @@ Used to build and test the app; none of them ship in it.
 | LibriVox "Grim: The Story of a Pike", chapter 1 (archive.org `storyofapike_1304_librivox`) | 10 s of speech in the voice cleanup test set (`core/engine/src/androidTest/assets/golden/voice/`), with synthetic wind and traffic noise added, and 42 s of English for the whisper spike | Public domain (CC0) |
 | Pillow (Python, on the developer's machine) | Draws the Play store icon and composes the store screenshots (`scripts/store/graphics.py`, #78; `scripts/store/screenshots.py`, #282) | MIT-CMU (HPND); not part of the build |
 | Mixkit stock video (clips 42323, 2213, 51689, 51502, 34388, 34487) and the track "Just Keep Walking" | The footage and music in the demo projects of the Play store screenshots (`app/src/main/play/listings/*/graphics/`, #282); the voiceover over clip 42323 is generated (ElevenLabs text to speech) | Mixkit License; only in the store graphics, not in the app |
-| GitHub Actions: `actions/checkout`, `actions/setup-java`, `actions/upload-artifact`, `gradle/actions/wrapper-validation` | CI and the release bundle (`.github/workflows/ci.yml`, `release.yml`) | MIT |
+| GitHub Actions: `actions/checkout`, `actions/setup-java`, `actions/upload-artifact`, `gradle/actions/wrapper-validation`, `actions/cache` | CI and the release bundle (`.github/workflows/ci.yml`, `release.yml`) | MIT |
 
-CI doesn't use `gradle/actions/setup-gradle`: since v6 its caching is a proprietary component under Gradle's terms of use. `actions/setup-java` caches Gradle instead.
+CI doesn't use `gradle/actions/setup-gradle`: since v6 its caching is a proprietary component under Gradle's terms of use. `actions/setup-java` caches Gradle instead. `actions/cache` caches the Android jars Robolectric downloads from Maven Central at test time, which setup-java's Gradle cache does not cover.

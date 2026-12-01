@@ -363,4 +363,71 @@ class TransitionCommandsTest {
         )
         assertEquals(emptyList<Any>(), after.keepTransitionsOnTheirCuts(before).transitions)
     }
+
+    // Cut left with ripple drops the transition on the cut into the clip (#302): L1: prev
+    // (0-10 s) | talk (10-20 s) | tram (20-22 s).
+    private val cutLeftProject = project.copy(
+        layers = listOf(
+            Layer(
+                "L1",
+                clips = listOf(
+                    clip("prev", 0, 10 * sec),
+                    clip("talk", 10 * sec, 10 * sec),
+                    clip("tram", 20 * sec, 2 * sec),
+                ),
+            ),
+        ),
+    )
+
+    @Test
+    fun cutLeftWithRippleKeepsTheTransitionOnTheCutIntoTheClip() {
+        val history = EditHistory(cutLeftProject)
+        history.apply(SetTransition("L1", 10 * sec, "dissolve", newId = ids("t1")))
+        history.apply(SetTransition("L1", 20 * sec, "dissolve", newId = ids("t2")))
+        // The kept part plays 10-17.5 s and meets prev at 10 s again.
+        history.apply(CutClip("talk", 12_500_000, Edge.Start))
+        val cut = history.project.cutAfter("prev")!!
+        assertEquals("prev", cut.from.id)
+        assertEquals(10 * sec, cut.timeUs)
+        assertEquals("t1", history.project.transitionOn(cut)?.id)
+        // The transition on the out cut, at 17.5 s, is untouched: two transitions in all.
+        assertEquals(17_500_000, history.project.cutAfter(cut.to.id)!!.timeUs)
+        assertEquals("t2", history.project.transitionAfter(cut.to.id)?.id)
+        assertEquals(2, history.project.transitions.size)
+    }
+
+    @Test
+    fun cutLeftWithoutRippleDropsTheTransition() {
+        val history = EditHistory(cutLeftProject)
+        history.apply(SetTransition("L1", 10 * sec, "dissolve"))
+        history.apply(CutClip("talk", 12_500_000, Edge.Start, ripple = false))
+        // prev and the kept part no longer meet: a gap opens where talk's left part was.
+        assertNull(history.project.cutAfter("prev"))
+        assertEquals(emptyList<Any>(), history.project.transitions)
+    }
+
+    @Test
+    fun cutLeftFitsTheKeptTransitionToTheShorterPart() {
+        val history = EditHistory(cutLeftProject)
+        history.apply(SetTransition("L1", 10 * sec, "dissolve", 2 * sec))
+        // Cut left at 19.6 s keeps only the last 0.4 s of talk.
+        history.apply(CutClip("talk", 19_600_000, Edge.Start))
+        val cut = history.project.cutAfter("prev")!!
+        assertEquals(400_000L, cut.to.durationUs)
+        assertEquals(800_000L, history.project.transitionOn(cut)?.durationUs)
+    }
+
+    @Test
+    fun deletingTheLeftPartOfASplitTakesTheTransitionOnThatCutAlong() {
+        // Two edits: split talk, then delete its left part with ripple. The right part now
+        // meets prev, but it existed before this edit, so the transition goes.
+        val start = cutLeftProject.copy(
+            transitions = listOf(Transition("t1", "L1", 10 * sec, "dissolve", 600_000)),
+        )
+        val history = EditHistory(start)
+        history.apply(SplitClip("talk", 12_500_000, newId = ids("talk2")))
+        history.apply(DeleteClip("talk"))
+        assertEquals("talk2", history.project.cutAfter("prev")!!.to.id)
+        assertEquals(emptyList<Any>(), history.project.transitions)
+    }
 }

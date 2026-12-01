@@ -5,9 +5,9 @@ import tech.idct.clipra.core.designsystem.R
 
 /**
  * The icon set: stroke icons on a 24 grid, drawn from the design snapshots in design/static/.
- * [Coffee], [Globe], [Heart] and [Mail] have no board (the About screen, #284) and are drawn in
- * the same style. Tint them with [ClipraIcon]. [Logo] keeps its own colours and [Crown] is only
- * for Clipra Pro.
+ * [Coffee], [Globe], [Heart] and [Mail] have no board (the About screen, #284), nor have
+ * [CutLeft] and [CutRight] (the editor's quick actions, #293); they are drawn in the same style.
+ * Tint them with [ClipraIcon]. [Logo] keeps its own colours and [Crown] is only for Clipra Pro.
  */
 object ClipraIcons {
     @DrawableRes val Add = R.drawable.designsystem_ic_add
@@ -48,6 +48,12 @@ object ClipraIcons {
     @DrawableRes val Crop = R.drawable.designsystem_ic_crop
 
     @DrawableRes val Crown = R.drawable.designsystem_ic_crown
+
+    /** Removes the part of a clip before the playhead (#293). */
+    @DrawableRes val CutLeft = R.drawable.designsystem_ic_cut_left
+
+    /** Removes the part of a clip after the playhead (#293). */
+    @DrawableRes val CutRight = R.drawable.designsystem_ic_cut_right
 
     @DrawableRes val Cutout = R.drawable.designsystem_ic_cutout
 
@@ -206,6 +212,8 @@ object ClipraIcons {
         "copy" to Copy,
         "crop" to Crop,
         "crown" to Crown,
+        "cut_left" to CutLeft,
+        "cut_right" to CutRight,
         "cutout" to Cutout,
         "delete" to Delete,
         "download" to Download,
