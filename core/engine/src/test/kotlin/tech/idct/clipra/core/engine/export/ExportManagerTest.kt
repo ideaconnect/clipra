@@ -50,6 +50,8 @@ class ExportManagerTest {
         val tail: CompletableDeferred<Unit>? = null,
         /** Once cancelled, the step reports progress and fails, as a late error would. */
         val failsAfterCancel: Boolean = false,
+        /** Once cancelled, the step returns as if it had not seen the cancel. */
+        val returnsAfterCancel: Boolean = false,
     )
 
     /** Stands in for Transformer and MediaStore, with a ledger of the URIs it hands out. */
@@ -137,6 +139,7 @@ class ExportManagerTest {
                 plan.go.await()
             } catch (cancelled: CancellationException) {
                 plan.tail?.let { withContext(NonCancellable) { it.await() } }
+                if (plan.returnsAfterCancel) return
                 if (!plan.failsAfterCancel) throw cancelled
                 progress(0.9f)
                 throw ExportFailedException(ExportFailure.Storage)
@@ -160,25 +163,30 @@ class ExportManagerTest {
     }
 
     /** Starts an export, cancels it in [step] and checks that it saved nothing. */
-    private fun cancelIn(step: Step, failsAfterCancel: Boolean = false) = runTest {
-        val (manager, steps) = exports()
-        val events = eventsOf(manager)
-        steps.plans["p"] = Plan(holdIn = step, failsAfterCancel = failsAfterCancel)
+    private fun cancelIn(step: Step, failsAfterCancel: Boolean = false, returns: Boolean = false) =
+        runTest {
+            val (manager, steps) = exports()
+            val events = eventsOf(manager)
+            steps.plans["p"] = Plan(
+                holdIn = step,
+                failsAfterCancel = failsAfterCancel,
+                returnsAfterCancel = returns,
+            )
 
-        manager.start(project("p"), ExportSettings())
-        runCurrent()
-        assertEquals(step, steps.reached)
-        manager.cancel()
-        runCurrent()
+            manager.start(project("p"), ExportSettings())
+            runCurrent()
+            assertEquals(step, steps.reached)
+            manager.cancel()
+            runCurrent()
 
-        assertEquals("$step", ExportState.Idle, manager.state.value)
-        assertEquals("$step", listOf(ExportEvent.Started, ExportEvent.Cancelled), events)
-        assertEquals("$step: the URIs handed out", steps.inserted, steps.deleted)
-        if (step != Step.Render) {
-            assertTrue("$step", steps.inserted.isNotEmpty())
-            assertFalse("$step", File(folder.root, "exports/p.mp4").exists())
+            assertEquals("$step", ExportState.Idle, manager.state.value)
+            assertEquals("$step", listOf(ExportEvent.Started, ExportEvent.Cancelled), events)
+            assertEquals("$step: the URIs handed out", steps.inserted, steps.deleted)
+            if (step != Step.Render || returns) {
+                assertTrue("$step", steps.inserted.isNotEmpty())
+                assertFalse("$step", File(folder.root, "exports/p.mp4").exists())
+            }
         }
-    }
 
     @Test
     fun aCancelDuringTheRenderSavesNothing() = cancelIn(Step.Render)
@@ -195,6 +203,12 @@ class ExportManagerTest {
     @Test
     fun aStepThatFailsAfterTheCancelIsNoFailure() {
         for (step in Step.entries) cancelIn(step, failsAfterCancel = true)
+    }
+
+    /** A step that doesn't check for the cancel: the export still ends cancelled. */
+    @Test
+    fun aStepThatMissesTheCancelSavesNothing() {
+        for (step in Step.entries) cancelIn(step, returns = true)
     }
 
     @Test
