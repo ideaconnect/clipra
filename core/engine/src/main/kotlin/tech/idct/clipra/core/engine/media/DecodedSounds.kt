@@ -25,6 +25,7 @@ import androidx.media3.transformer.Transformer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import tech.idct.clipra.core.engine.render.MediaSources
@@ -66,10 +67,11 @@ import kotlin.coroutines.resumeWithException
  * The editor queues the copies of a project's media as clips start to play them ([requestAll]),
  * one at a time in the background, and [MediaCache.voiceVersion] changes when one is ready;
  * until then the preview plays the compressed sound. The export makes the copies it lacks first
- * ([prepareAll]). From Android 12 Media3 decodes sound asynchronously, off the playback thread,
- * so there no copies are made and both read the originals ([NEEDED]). A copy takes about 11.5 MB
- * a minute of stereo sound at 48 kHz (half that in mono); sound that already is PCM needs none,
- * and media longer than [MAX_US] gets none. Nothing leaves the device.
+ * ([prepareAll]), and a cancelled export stops the one it is making (#287). From Android 12
+ * Media3 decodes sound asynchronously, off the playback thread, so there no copies are made and
+ * both read the originals ([NEEDED]). A copy takes about 11.5 MB a minute of stereo sound at
+ * 48 kHz (half that in mono); sound that already is PCM needs none, and media longer than
+ * [MAX_US] gets none. Nothing leaves the device.
  */
 @Singleton
 @OptIn(UnstableApi::class, ExperimentalApi::class)
@@ -111,22 +113,25 @@ class DecodedSounds @Inject constructor(
     /**
      * Makes the copies [project]'s clips play that are not made yet, blocking, before an export:
      * so the export plays what the preview played. A copy that can't be made leaves the clip
-     * reading its original. Does nothing from Android 12 on.
+     * reading its original. A cancel of the calling coroutine stops the copy being made (#287).
+     * Does nothing from Android 12 on.
      */
     suspend fun prepareAll(project: Project) {
         if (!NEEDED) return
+        val export = currentCoroutineContext()
         for (asset in soundsOf(project)) {
-            currentCoroutineContext().ensureActive()
-            prepare(asset)
+            export.ensureActive()
+            prepare(asset) { !export.isActive }
         }
     }
 
     /**
      * Makes [asset]'s copy now unless it is there, blocking; not on the main thread. True when it
      * is there or none is needed (no sound, PCM already, too long), false when the original
-     * can't be read or decoded.
+     * can't be read or decoded, or when [stopped] turned true first. [stopped] is asked at every
+     * buffer the decoder gives, from the thread that decodes; a stopped copy leaves no file.
      */
-    fun prepare(asset: MediaAsset): Boolean {
+    fun prepare(asset: MediaAsset, stopped: () -> Boolean = { false }): Boolean {
         if (!hasSound(asset) || asset.id in plain) return true
         val file = cache.decodedSound(asset.id)
         return synchronized(LOCKS.getOrPut(file.path) { Any() }) {
@@ -137,11 +142,13 @@ class DecodedSounds @Inject constructor(
                     plain += asset.id
                     return@synchronized true
                 }
-                runBlocking { write(source, file) }
+                if (stopped()) return@synchronized false
+                runBlocking { write(source, file, stopped) }
                 cache.voiceReady()
                 true
             } catch (e: Exception) {
-                Log.w(TAG, "No sound copy of ${asset.id}", e)
+                // A stop ends the copy as a failure does, but there is nothing to log.
+                if (!stopped()) Log.w(TAG, "No sound copy of ${asset.id}", e)
                 false
             }
         }
@@ -185,12 +192,13 @@ class DecodedSounds @Inject constructor(
     /**
      * Decodes the sound of [source] as an export does and writes it to [out]: Transformer in
      * analyzer mode (nothing is encoded or written but by [PcmTap]) with the tap as the item's
-     * only audio effect, so it gets the decoder's samples before anything changes them.
+     * only audio effect, so it gets the decoder's samples before anything changes them. When
+     * [stopped] turns true, the tap cancels the decode as a cancel of the caller would.
      */
-    private suspend fun write(source: String, out: File) {
+    private suspend fun write(source: String, out: File, stopped: () -> Boolean) {
         out.parentFile?.mkdirs()
         val part = File(out.path + ".part").apply { delete() }
-        val tap = PcmTap(part)
+        val tap = PcmTap(part, stopped)
         val item = EditedMediaItem.Builder(MediaItem.fromUri(MediaSources.uri(source)))
             .setRemoveVideo(true)
             .setEffects(Effects(listOf(tap), emptyList()))
@@ -201,6 +209,7 @@ class DecodedSounds @Inject constructor(
         var transformer: Transformer? = null
         try {
             suspendCancellableCoroutine { continuation ->
+                tap.onStop = { continuation.cancel() }
                 // Transformer runs on the thread that builds it; the main looper is always there.
                 main.post {
                     transformer = ExperimentalAnalyzerModeFactory.buildAnalyzer(context)
@@ -240,9 +249,11 @@ class DecodedSounds @Inject constructor(
     /**
      * Writes every sample that passes into [file] as 16-bit PCM WAV, and passes it on unchanged.
      * The decoders Media3 uses give 16-bit samples; another encoding fails the copy, and the
-     * clips keep reading the compressed sound.
+     * clips keep reading the compressed sound. Once [stopped] is true at a buffer, it writes no
+     * more and calls [onStop].
      */
-    private class PcmTap(private val file: File) : BaseAudioProcessor() {
+    private class PcmTap(private val file: File, private val stopped: () -> Boolean) :
+        BaseAudioProcessor() {
         private val out = BufferedOutputStream(file.outputStream(), BUFFER).apply {
             write(ByteArray(PcmWav.HEADER))
         }
@@ -250,6 +261,12 @@ class DecodedSounds @Inject constructor(
         private var shape: AudioFormat? = null
         private var written = 0L
         private var finished = false
+
+        @Volatile
+        private var stopping = false
+
+        @Volatile
+        var onStop: () -> Unit = {}
 
         override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
             if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
@@ -272,11 +289,15 @@ class DecodedSounds @Inject constructor(
         override fun queueInput(inputBuffer: ByteBuffer) {
             val count = inputBuffer.remaining()
             if (count == 0) return
+            if (!stopping && stopped()) {
+                stopping = true
+                onStop()
+            }
             if (bytes.size < count) bytes = ByteArray(count)
             // Samples come in the native byte order, little-endian on Android, as WAV wants.
             inputBuffer.get(bytes, 0, count)
             synchronized(this) {
-                if (!finished) {
+                if (!finished && !stopping) {
                     out.write(bytes, 0, count)
                     written += count
                 }
