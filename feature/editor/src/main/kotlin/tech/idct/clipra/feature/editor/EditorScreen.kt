@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -339,12 +340,14 @@ private fun Tools(clipSelected: Boolean, callbacks: EditorCallbacks) {
     var adding by remember { mutableStateOf(false) }
     val tools = if (clipSelected) clipTools(callbacks) else mainTools(callbacks) { adding = true }
     Box {
-        ToolStrip(
-            tools = tools.map { it.item },
-            onTool = { item -> tools.first { it.item == item }.action() },
-            onClose = if (clipSelected) ({ callbacks.timeline.onSelect(null) }) else null,
-            modifier = Modifier.testTag(if (clipSelected) "clip-tools" else "main-tools"),
-        )
+        key(clipSelected) {
+            ToolStrip(
+                tools = tools.map { it.item },
+                onTool = { item -> tools.first { it.item == item }.action() },
+                onClose = if (clipSelected) ({ callbacks.timeline.onSelect(null) }) else null,
+                modifier = Modifier.testTag(if (clipSelected) "clip-tools" else "main-tools"),
+            )
+        }
         DropdownMenu(expanded = adding, onDismissRequest = { adding = false }) {
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.editor_add_visual)) },
