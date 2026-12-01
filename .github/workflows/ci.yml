@@ -68,6 +68,7 @@ jobs:
       # Gradle's dependency resolution, so setup-java's Gradle cache above does not hold them.
       - name: Restore Robolectric's Android jars
         id: robolectric-restore
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository/org/robolectric
