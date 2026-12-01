@@ -83,10 +83,11 @@ fun Project.transitionOn(cut: Cut): Transition? =
 /**
  * This project, edited from [before], with every transition kept on its cut (#218). A
  * transition follows its two clips when the edit moves their cut (a ripple, a speed change),
- * and stays on the part of the outgoing clip that still ends there when that clip is split. It
- * goes when the two clips no longer meet, so it never comes back on other clips that meet at
- * its old time later. A transition the edit put on a cut stays there. Each one is fitted to
- * its clips, as `SetTransition` fits it.
+ * and stays on the part of the outgoing clip that still ends there, or the part of the
+ * incoming clip that still starts there, when that clip is split (#302). It goes when the two
+ * clips no longer meet, so it never comes back on other clips that meet at its old time later.
+ * A transition the edit put on a cut stays there. Each one is fitted to its clips, as
+ * `SetTransition` fits it.
  */
 internal fun Project.keepTransitionsOnTheirCuts(before: Project): Project {
     if (transitions.isEmpty()) return this
@@ -108,6 +109,11 @@ internal fun Project.keepTransitionsOnTheirCuts(before: Project): Project {
                         it.to.id == was.to.id &&
                             it.from.id !in clipsBefore &&
                             it.from.isPartOf(was.from)
+                    }
+                    ?: cutsNow.firstOrNull {
+                        it.from.id == was.from.id &&
+                            it.to.id !in clipsBefore &&
+                            it.to.isPartOf(was.to)
                     }
             }
         }
