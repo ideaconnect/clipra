@@ -71,6 +71,7 @@ import tech.idct.clipra.core.model.edit.AddLayer
 import tech.idct.clipra.core.model.edit.AddSound
 import tech.idct.clipra.core.model.edit.AddText
 import tech.idct.clipra.core.model.edit.AddToMosaic
+import tech.idct.clipra.core.model.edit.CutClip
 import tech.idct.clipra.core.model.edit.DeleteClip
 import tech.idct.clipra.core.model.edit.DuplicateClip
 import tech.idct.clipra.core.model.edit.Edge
@@ -421,6 +422,38 @@ class EditorViewModel @Inject constructor(
     fun split() = onSelected { SplitClip(it, state.value.playheadUs) }
 
     fun delete() = onSelected { DeleteClip(it, ripple = state.value.ripple) }
+
+    /**
+     * Cut left (#293): removes the part of the selected clip before the playhead. What is left
+     * stays selected, and the playhead goes to its start, so the preview shows the same frame.
+     */
+    fun cutLeft() = cut(Edge.Start)
+
+    /** Cut right (#293): removes the part of the selected clip after the playhead. */
+    fun cutRight() = cut(Edge.End)
+
+    private fun cut(edge: Edge) {
+        val clipId = state.value.selectedClipId ?: return
+        val opened = session ?: return
+        // The clip's right part gets the first new id: Cut left keeps it, Cut right the clip.
+        val rightId = randomId()
+        val ids = (sequenceOf(rightId) + generateSequence(::randomId)).iterator()
+        val keptId = if (edge == Edge.Start) rightId else clipId
+        val command = CutClip(clipId, state.value.playheadUs, edge, state.value.ripple, ids::next)
+        val refused = opened.edit(command)
+        if (refused != null) {
+            mutableState.update { it.copy(message = refused.toMessage()) }
+            return
+        }
+        // A caption cut where it shows no words has no part left.
+        val kept = opened.project.findClip(keptId)?.second
+        mutableState.update { state ->
+            state.copy(
+                selectedClipId = kept?.id,
+                playheadUs = kept?.takeIf { edge == Edge.Start }?.startUs ?: state.playheadUs,
+            )
+        }
+    }
 
     fun setSnap(on: Boolean) = mutableState.update { it.copy(snap = on) }
 
