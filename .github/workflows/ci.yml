@@ -2,7 +2,9 @@
 # and Android lint. The debug APK is attached to each run.
 #
 # Actions are pinned to commit SHAs. Gradle caching comes from setup-java (MIT); we don't use
-# gradle/actions/setup-gradle because its caching component is proprietary since v6.
+# gradle/actions/setup-gradle because its caching component is proprietary since v6. A second
+# cache (actions/cache, MIT) holds Robolectric's downloaded Android jars, which setup-java's
+# Gradle cache does not cover.
 name: CI
 
 on:
@@ -62,9 +64,39 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      # Robolectric fetches its Android jars from Maven Central itself at test time, outside
+      # Gradle's dependency resolution, so setup-java's Gradle cache above does not hold them.
+      - name: Restore Robolectric's Android jars
+        id: robolectric-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}
+          restore-keys: robolectric-${{ runner.os }}-
+
       - name: Run unit tests
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
         run: ./gradlew testDebugUnitTest :core:model:test -Proborazzi.test.verify=true
+
+      - name: List Robolectric's Android jars
+        id: robolectric-jars
+        if: ${{ !cancelled() }}
+        run: |
+          dir="$HOME/.m2/repository/org/robolectric"
+          if [ -d "$dir" ]; then
+            jars=$(cd "$dir" && find . -name '*.jar' | sort)
+            if [ -n "$jars" ]; then
+              echo "key=robolectric-${RUNNER_OS}-$(printf '%s\n' "$jars" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+              printf '%s\n' "$jars"
+            fi
+          fi
+
+      - name: Save Robolectric's Android jars
+        if: ${{ !cancelled() && steps.robolectric-jars.outputs.key != '' && steps.robolectric-jars.outputs.key != steps.robolectric-restore.outputs.cache-matched-key }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.robolectric-jars.outputs.key }}
 
       # The instrumented tests run on emulators and phones, not here; they must still compile.
       - name: Compile the instrumented tests
