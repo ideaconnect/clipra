@@ -71,7 +71,7 @@ class MediaStoreFilesTest {
         val handed = mutableListOf<Uri>()
         val bytes = ByteArray(600_000) { it.toByte() }
 
-        val uri = files(rows).save(collection, values, { handed += it }) { out ->
+        val uri = files(rows).save(collection, values, { handed += it }, {}) { out ->
             MediaStoreFiles.copy(bytes.inputStream(), out)
         }
 
@@ -93,7 +93,7 @@ class MediaStoreFilesTest {
         // The user cancels once the first chunk has been read.
         val source = CancelAfter(bytes = 2_000_000, after = 1) { saving.cancel() }
         saving = launch {
-            files(rows).save(collection, values, { handed += it }) { out ->
+            files(rows).save(collection, values, { handed += it }, {}) { out ->
                 MediaStoreFiles.copy(source, out)
             }
         }
@@ -114,7 +114,7 @@ class MediaStoreFilesTest {
         val rows = FakeRows()
         lateinit var saving: Job
         saving = launch {
-            files(rows).save(collection, values, {}) { out ->
+            files(rows).save(collection, values, {}, {}) { out ->
                 out.write(ByteArray(10))
                 saving.cancel()
             }
@@ -129,7 +129,7 @@ class MediaStoreFilesTest {
     fun aFailedWriteDeletesTheFileAndFails() = runTest {
         val rows = FakeRows()
         try {
-            files(rows).save(collection, values, {}) { throw IOException("No space left") }
+            files(rows).save(collection, values, {}, {}) { throw IOException("No space left") }
             fail("saved")
         } catch (e: IOException) {
             assertEquals("No space left", e.message)
@@ -142,7 +142,7 @@ class MediaStoreFilesTest {
         val rows = FakeRows(takes = false)
         val handed = mutableListOf<Uri>()
         try {
-            files(rows).save(collection, values, { handed += it }) {}
+            files(rows).save(collection, values, { handed += it }, {}) {}
             fail("saved")
         } catch (_: IOException) {
         }

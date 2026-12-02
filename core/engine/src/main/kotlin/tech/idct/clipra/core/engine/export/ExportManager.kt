@@ -175,7 +175,12 @@ class ExportManager internal constructor(
                 val name: String
                 val saved: List<SavedExtra>
                 try {
-                    uri = steps.publish(rendered.file, running.fileName) { inserted.add(it) }
+                    uri = steps.publish(
+                        rendered.file,
+                        running.fileName,
+                        inserted = { inserted.add(it) },
+                        deleted = { inserted.remove(it) },
+                    )
                     // MediaStore adds a number when the name is taken; the extras follow it.
                     name = steps.displayName(uri) ?: running.fileName
                     saved = steps.saveExtras(
@@ -183,7 +188,9 @@ class ExportManager internal constructor(
                         settings,
                         rendered.file,
                         name.substringBeforeLast('.'),
-                    ) { inserted.add(it) }
+                        inserted = { inserted.add(it) },
+                        deleted = { inserted.remove(it) },
+                    )
                 } finally {
                     rendered.file.delete()
                 }

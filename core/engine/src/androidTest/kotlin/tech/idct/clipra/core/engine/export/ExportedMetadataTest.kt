@@ -189,7 +189,7 @@ class ExportedMetadataTest {
         val video = renderer
             .render(project, ExportSettings(resolution = Resolution.HD), PauseGate()) {}
             .file
-        val uri = renderer.publish(video, "clipra-metadata-test.mp4")
+        val uri = renderer.publish(video, "clipra-metadata-test.mp4", deleted = {})
         val to = System.currentTimeMillis()
         try {
             val created = recordedAt(video)

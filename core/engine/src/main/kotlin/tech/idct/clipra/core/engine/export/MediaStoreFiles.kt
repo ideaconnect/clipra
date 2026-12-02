@@ -40,13 +40,15 @@ internal class MediaStoreFiles(
     /**
      * Inserts a pending row with [values] into [collection], has [write] write the file and shows
      * it; returns its URI. [inserted] gets the URI as soon as the row is there, before the file
-     * is shown, so that the caller can delete it again whatever happens after. Throws an
-     * [IOException] when MediaStore takes no row or gives no stream to write.
+     * is shown, so that the caller can delete it again whatever happens after. [deleted] gets the
+     * URI once [save] has deleted that row itself, so the caller does not delete it again. Throws
+     * an [IOException] when MediaStore takes no row or gives no stream to write.
      */
     suspend fun save(
         collection: Uri,
         values: ContentValues,
         inserted: (Uri) -> Unit,
+        deleted: (Uri) -> Unit,
         write: suspend (OutputStream) -> Unit,
     ): Uri = withContext(io) {
         val pending = ContentValues(values).apply { put(MediaStore.MediaColumns.IS_PENDING, 1) }
@@ -60,6 +62,7 @@ internal class MediaStoreFiles(
             rows.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) })
         } catch (e: Throwable) {
             rows.delete(uri)
+            deleted(uri)
             throw e
         }
         uri

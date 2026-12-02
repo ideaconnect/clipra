@@ -15,7 +15,8 @@ import java.io.File
 /**
  * The steps of an export, as [ExportManager] runs them one after another; a test stands in for
  * them (#287). Each step that puts a file into MediaStore hands its URI to `inserted` before the
- * file is shown, so that a cancelled export can [delete] it again.
+ * file is shown, so that a cancelled export can [delete] it again. `deleted` gets a URI once the
+ * step has deleted that row itself, so the caller does not delete it again.
  */
 internal interface ExportSteps {
     /** See [ExportRenderer.render]. */
@@ -27,7 +28,12 @@ internal interface ExportSteps {
     ): ExportRenderer.Rendered
 
     /** See [ExportRenderer.publish]. */
-    suspend fun publish(file: File, displayName: String, inserted: (Uri) -> Unit): Uri
+    suspend fun publish(
+        file: File,
+        displayName: String,
+        inserted: (Uri) -> Unit,
+        deleted: (Uri) -> Unit,
+    ): Uri
 
     /** The name MediaStore gave [uri]. */
     suspend fun displayName(uri: Uri): String?
@@ -39,6 +45,7 @@ internal interface ExportSteps {
         video: File,
         baseName: String,
         inserted: (Uri) -> Unit,
+        deleted: (Uri) -> Unit,
     ): List<SavedExtra>
 
     /** Deletes a file [publish] or [saveExtras] put into MediaStore. */
@@ -62,8 +69,12 @@ internal class DefaultExportSteps(
         onProgress: (Float) -> Unit,
     ): ExportRenderer.Rendered = renderer.render(project, settings, gate, onProgress)
 
-    override suspend fun publish(file: File, displayName: String, inserted: (Uri) -> Unit): Uri =
-        renderer.publish(file, displayName, inserted)
+    override suspend fun publish(
+        file: File,
+        displayName: String,
+        inserted: (Uri) -> Unit,
+        deleted: (Uri) -> Unit,
+    ): Uri = renderer.publish(file, displayName, inserted, deleted)
 
     override suspend fun displayName(uri: Uri): String? = extras.displayName(uri)
 
@@ -73,7 +84,8 @@ internal class DefaultExportSteps(
         video: File,
         baseName: String,
         inserted: (Uri) -> Unit,
-    ): List<SavedExtra> = extras.save(project, settings, video, baseName, inserted) {
+        deleted: (Uri) -> Unit,
+    ): List<SavedExtra> = extras.save(project, settings, video, baseName, inserted, deleted) {
         renderer.cover(project, settings)
     }
 

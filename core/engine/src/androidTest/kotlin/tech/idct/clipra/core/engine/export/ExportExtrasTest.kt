@@ -104,7 +104,13 @@ class ExportExtrasTest {
         )
         val rendered = renderer.render(project, settings, PauseGate()) {}
         val saved = try {
-            ExportExtras(context).save(project, settings, rendered.file, "clipra-extras-test") {
+            ExportExtras(context).save(
+                project,
+                settings,
+                rendered.file,
+                "clipra-extras-test",
+                deleted = {},
+            ) {
                 renderer.cover(project, settings)
             }
         } finally {
