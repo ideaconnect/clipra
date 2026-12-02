@@ -36,7 +36,8 @@ internal class ExportExtras(private val context: Context) {
 
     /**
      * Saves the extras of [settings] and returns those saved. [inserted] gets each one's URI before
-     * it is shown, so that a cancelled export can delete them again (#287).
+     * it is shown, so that a cancelled export can delete them again (#287). [deleted] gets a URI
+     * once [save] has deleted that row itself, so the caller does not delete it again.
      */
     suspend fun save(
         project: Project,
@@ -44,23 +45,25 @@ internal class ExportExtras(private val context: Context) {
         video: File,
         baseName: String,
         inserted: (Uri) -> Unit = {},
+        deleted: (Uri) -> Unit,
         cover: suspend () -> Bitmap,
     ): List<SavedExtra> = settings.savedExtras(project).mapNotNull { extra ->
         try {
             when (extra) {
                 ExportExtra.Captions ->
-                    text(extra, baseName, Srt.write(Srt.cues(project)), inserted)
+                    text(extra, baseName, Srt.write(Srt.cues(project)), inserted, deleted)
 
-                ExportExtra.Project -> text(extra, baseName, Otio.write(project), inserted)
+                ExportExtra.Project ->
+                    text(extra, baseName, Otio.write(project), inserted, deleted)
 
                 ExportExtra.Cover -> {
                     val frame = cover()
-                    insert(extra, baseName, inserted) {
+                    insert(extra, baseName, inserted, deleted) {
                         frame.compress(Bitmap.CompressFormat.JPEG, 92, it)
                     }
                 }
 
-                ExportExtra.Audio -> audio(video, baseName, inserted)
+                ExportExtra.Audio -> audio(video, baseName, inserted, deleted)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -74,14 +77,20 @@ internal class ExportExtras(private val context: Context) {
         baseName: String,
         text: String,
         inserted: (Uri) -> Unit,
-    ) = insert(extra, baseName, inserted) { it.write(text.toByteArray(Charsets.UTF_8)) }
+        deleted: (Uri) -> Unit,
+    ) = insert(extra, baseName, inserted, deleted) { it.write(text.toByteArray(Charsets.UTF_8)) }
 
     /** The video's sound track copied as it is into an .m4a; null when the video is silent. */
-    private suspend fun audio(video: File, baseName: String, inserted: (Uri) -> Unit): SavedExtra? {
+    private suspend fun audio(
+        video: File,
+        baseName: String,
+        inserted: (Uri) -> Unit,
+        deleted: (Uri) -> Unit,
+    ): SavedExtra? {
         val sound = File(video.parentFile, "${video.nameWithoutExtension}.m4a")
         try {
             if (!withContext(Dispatchers.IO) { copySound(video, sound) }) return null
-            return insert(ExportExtra.Audio, baseName, inserted) { out ->
+            return insert(ExportExtra.Audio, baseName, inserted, deleted) { out ->
                 sound.inputStream().use { MediaStoreFiles.copy(it, out) }
             }
         } finally {
@@ -93,6 +102,7 @@ internal class ExportExtras(private val context: Context) {
         extra: ExportExtra,
         baseName: String,
         inserted: (Uri) -> Unit,
+        deleted: (Uri) -> Unit,
         write: suspend (OutputStream) -> Unit,
     ): SavedExtra {
         val (collection, folder) = when (extra) {
@@ -110,7 +120,7 @@ internal class ExportExtras(private val context: Context) {
             put(MediaStore.MediaColumns.MIME_TYPE, extra.mimeType)
             put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/Clipra")
         }
-        val uri = files.save(collection, values, inserted, write)
+        val uri = files.save(collection, values, inserted, deleted, write)
         return SavedExtra(extra, displayName(uri) ?: "$baseName.${extra.extension}", uri.toString())
     }
 

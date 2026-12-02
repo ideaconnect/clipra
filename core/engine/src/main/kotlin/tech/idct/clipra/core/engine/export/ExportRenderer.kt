@@ -168,9 +168,15 @@ class ExportRenderer(
      *
      * [inserted] gets the URI before the video is shown. A cancel while it is copied deletes it
      * again, unseen (#287); one that comes after it was shown is the caller's to undo, with that
-     * URI.
+     * URI. [deleted] gets the URI once [MediaStoreFiles.save] has deleted that row itself, so the
+     * caller does not delete it again.
      */
-    suspend fun publish(file: File, displayName: String, inserted: (Uri) -> Unit = {}): Uri {
+    suspend fun publish(
+        file: File,
+        displayName: String,
+        inserted: (Uri) -> Unit = {},
+        deleted: (Uri) -> Unit,
+    ): Uri {
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Video.Media.MIME_TYPE, MimeTypes.VIDEO_MP4)
@@ -179,7 +185,7 @@ class ExportRenderer(
         }
         val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         return try {
-            files.save(collection, values, inserted) { out ->
+            files.save(collection, values, inserted, deleted) { out ->
                 file.inputStream().use { MediaStoreFiles.copy(it, out) }
             }
         } catch (e: IOException) {

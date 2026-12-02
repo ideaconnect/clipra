@@ -105,7 +105,7 @@ class ExportRendererTest {
             )
         }
 
-        val uri = renderer.publish(rendered.file, "clipra-export-test.mp4")
+        val uri = renderer.publish(rendered.file, "clipra-export-test.mp4", deleted = {})
         val projection = arrayOf(MediaStore.Video.Media.RELATIVE_PATH, MediaStore.Video.Media.SIZE)
         context.contentResolver.query(uri, projection, null, null, null)!!.use { cursor ->
             assertTrue(cursor.moveToFirst())
