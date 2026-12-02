@@ -16,8 +16,10 @@ import tech.idct.clipra.core.model.Transcript
 import tech.idct.clipra.core.model.Transform
 import tech.idct.clipra.core.model.VoiceCleanup
 import tech.idct.clipra.core.model.maskAt
+import tech.idct.clipra.core.model.mediaTimeAt
 import tech.idct.clipra.core.model.opacityAt
 import tech.idct.clipra.core.model.set
+import tech.idct.clipra.core.model.timelineAt
 import tech.idct.clipra.core.model.transformAt
 import java.util.UUID
 import kotlin.math.roundToLong
@@ -496,7 +498,8 @@ data class SetTranscripts(val transcripts: List<Transcript>, val options: Captio
 /**
  * Plays a clip at [speed] (#22): a constant speed or a ramp, forwards or reversed, with its pitch
  * kept. The clip's length follows from its media, and the clips after it on its layer (with
- * their linked partners) move to keep their places after it.
+ * their linked partners) move to keep their places after it. Its linked captions keep every
+ * word where it is heard (#309).
  */
 data class SetSpeed(val clipId: String, val speed: Speed) : EditCommand {
     override fun apply(project: Project): Project {
@@ -529,15 +532,50 @@ data class SetSpeed(val clipId: String, val speed: Speed) : EditCommand {
             val pieceLayer = project.clipWithLayer(piece.id).first.requireUnlocked()
             pieceLayer.clips.filter { it.startUs >= piece.endUs }.map { it.id }
         }.toSet()
-        val withPartners = later + later.flatMap { project.linkedPartners(it) } - ids
         val changed = together.map { it.copy(speed = fresh, durationUs = duration) }
+        // The captions said in the clip (#309) go where their words play now. After a J or L
+        // cut they stay with the detached sound, which keeps its speed.
+        val partners = (together.flatMap { project.linkedPartners(it.id) }.toSet() - ids)
+            .map { project.clipWithLayer(it).second }
+        val apart = partners.any {
+            it.type == ClipType.Audio && it.source?.mediaId == media.mediaId
+        }
+        val captions = partners
+            .filter { !apart && it.type == ClipType.Caption && it.overlaps(clip) }
+            .map { it.retimed(clip, changed.first()) }
+        val withPartners = later + later.flatMap { project.linkedPartners(it) } - ids -
+            captions.map { it.id }.toSet()
         // Make room first when the clip gets longer; close up after when it gets shorter.
         return if (delta > 0) {
             changed.fold(project.shiftClips(withPartners, delta)) { p, c -> p.replaceClip(c) }
+                .placeClips(captions)
         } else {
-            changed.fold(project) { p, c -> p.replaceClip(c) }.shiftClips(withPartners, delta)
+            changed.fold(project) { p, c -> p.replaceClip(c) }.placeClips(captions)
+                .shiftClips(withPartners, delta)
         }
     }
+}
+
+/** This caption with every word where [after] plays the media [before] played under it. */
+private fun Clip.retimed(before: Clip, after: Clip): Clip {
+    fun moved(atUs: Long): Long {
+        val media = before.mediaTimeAt(atUs - before.startUs) ?: return atUs
+        return after.timelineAt(media) ?: atUs
+    }
+    val a = moved(startUs)
+    val b = moved(endUs)
+    val start = minOf(a, b)
+    // A reversed clip says them last first.
+    val words = caption?.words?.map { word ->
+        val from = moved(startUs + word.startUs)
+        val to = moved(startUs + word.endUs)
+        word.copy(startUs = minOf(from, to) - start, endUs = maxOf(from, to) - start)
+    }?.sortedBy { it.startUs }
+    return copy(
+        startUs = start,
+        durationUs = (maxOf(a, b) - start).coerceAtLeast(1),
+        caption = words?.let { caption?.copy(words = it) },
+    )
 }
 
 /**

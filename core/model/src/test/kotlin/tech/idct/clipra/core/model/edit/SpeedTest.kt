@@ -5,6 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tech.idct.clipra.core.model.CaptionSpec
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Layer
@@ -15,10 +16,15 @@ import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.Speed
 import tech.idct.clipra.core.model.SpeedCurve
+import tech.idct.clipra.core.model.TextCuts
 import tech.idct.clipra.core.model.TextSpec
+import tech.idct.clipra.core.model.TokenKind
+import tech.idct.clipra.core.model.Transcript
+import tech.idct.clipra.core.model.Word
 import tech.idct.clipra.core.model.mediaTimeAt
 import tech.idct.clipra.core.model.timelineAt
 import kotlin.math.abs
+import kotlin.math.roundToLong
 
 /** Speed (#22): constant speeds, ramps, reverse, and edits on clips that play at a speed. */
 class SpeedTest {
@@ -236,6 +242,261 @@ class SpeedTest {
             1 * sec,
             SetSpeed("song", Speed(rate = 2.0)).apply(project).clip("song").durationUs,
         )
+    }
+
+    // L1: talk (10-20 s, media 0-10 s), then tram (20-22 s). L2: talk's Auto captions, one link
+    // group: c0 (10-11.5 s), c1 (11.5-13 s; "it" at 12.7 s, shown until 13 s), c2 (13-15 s).
+    // talk's transcript (#309) carries the same six words, in media time.
+    private val captioned = Project(
+        id = "c",
+        name = "Interview",
+        media = listOf(
+            MediaAsset("talk", "content://4", MediaKind.Video, durationUs = 30 * sec),
+            MediaAsset("tram", "content://2", MediaKind.Video, durationUs = 3 * sec),
+        ),
+        layers = listOf(
+            Layer(
+                "L1",
+                clips = listOf(
+                    video("talk", 10 * sec, 10 * sec).copy(source = MediaRef("talk", 0, 10 * sec)),
+                    video("tram", 20 * sec, 2 * sec).copy(source = MediaRef("tram", 0, 2 * sec)),
+                ),
+            ),
+            Layer(
+                "L2",
+                clips = listOf(
+                    caption("c0", 10.0, 11.5, word("Hi", 0.0, 0.5)),
+                    caption(
+                        "c1",
+                        11.5,
+                        13.0,
+                        word("We", 0.0, 0.4),
+                        word("made", 0.4, 0.8),
+                        word("it", 1.2, 1.4),
+                    ),
+                    caption("c2", 13.0, 15.0, word("Finally", 0.0, 0.9), word("here", 0.9, 1.6)),
+                ),
+            ),
+        ),
+        links = listOf(LinkGroup("g1", listOf("talk", "c0", "c1", "c2"))),
+        transcripts = listOf(
+            Transcript(
+                "talk",
+                "en",
+                listOf(
+                    word("Hi", 0.0, 0.5),
+                    word("We", 1.5, 1.9),
+                    word("made", 1.9, 2.3),
+                    word("it", 2.7, 2.9),
+                    word("Finally", 3.0, 3.9),
+                    word("here", 3.9, 4.6),
+                ),
+            ),
+        ),
+    )
+
+    /** [text] said from [fromS] to [toS] seconds, after a caption's start or in media time. */
+    private fun word(text: String, fromS: Double, toS: Double) =
+        Word(text, (fromS * sec).roundToLong(), (toS * sec).roundToLong())
+
+    private fun caption(id: String, startS: Double, endS: Double, vararg words: Word) = Clip(
+        id = id,
+        type = ClipType.Caption,
+        startUs = (startS * sec).roundToLong(),
+        durationUs = ((endS - startS) * sec).roundToLong(),
+        caption = CaptionSpec(words.toList()),
+    )
+
+    private fun video(id: String, start: Long, duration: Long, inPoint: Long = 0) = Clip(
+        id = id,
+        type = ClipType.Video,
+        startUs = start,
+        durationUs = duration,
+        source = MediaRef("talk", inPointUs = inPoint, outPointUs = inPoint + duration),
+    )
+
+    /** Each caption word's text to its start and end on the timeline, in every layer. */
+    private fun shownWords(project: Project): Map<String, Pair<Long, Long>> = project.layers
+        .flatMap { it.clips }
+        .flatMap { clip ->
+            clip.caption?.words.orEmpty()
+                .map { it.text to (clip.startUs + it.startUs to clip.startUs + it.endUs) }
+        }.toMap()
+
+    /** The same map, built from what [TextCuts.sources] says the transcripts are heard at. */
+    private fun heardWords(project: Project): Map<String, Pair<Long, Long>> =
+        TextCuts.sources(project).flatMap { it.tokens }
+            .filter { it.kind != TokenKind.Pause }
+            .associate { it.text to (it.startUs to it.endUs) }
+
+    private fun assertShownEqualsHeard(project: Project) {
+        assertEquals(heardWords(project), shownWords(project))
+    }
+
+    /** talk's captions (hand-checked, not derived) after it plays at 2x; see T1. */
+    private val fastCaptions = listOf(
+        caption("c0", 10.0, 10.75, word("Hi", 0.0, 0.25)),
+        caption(
+            "c1",
+            10.75,
+            11.5,
+            word("We", 0.0, 0.2),
+            word("made", 0.2, 0.4),
+            word("it", 0.6, 0.7),
+        ),
+        caption("c2", 11.5, 12.5, word("Finally", 0.0, 0.45), word("here", 0.45, 0.8)),
+    )
+
+    /** Within a millisecond of each other (`assertNear`'s tolerance): a ramp's steps round. */
+    private fun assertShownNearHeard(project: Project) {
+        val heard = heardWords(project)
+        val shown = shownWords(project)
+        assertEquals(heard.keys, shown.keys)
+        for ((text, atHeard) in heard) {
+            val atShown = shown.getValue(text)
+            assertNear("$text start", atHeard.first, atShown.first)
+            assertNear("$text end", atHeard.second, atShown.second)
+        }
+    }
+
+    @Test
+    fun constantSpeedsRetimeCaptionsThroughTheMapping() {
+        val slow = applyAndCheckInverse(SetSpeed("talk", Speed(rate = 0.5)), captioned)
+        assertEquals(
+            listOf(
+                caption("c0", 10.0, 13.0, word("Hi", 0.0, 1.0)),
+                caption(
+                    "c1",
+                    13.0,
+                    16.0,
+                    word("We", 0.0, 0.8),
+                    word("made", 0.8, 1.6),
+                    word("it", 2.4, 2.8),
+                ),
+                caption("c2", 16.0, 20.0, word("Finally", 0.0, 1.8), word("here", 1.8, 3.2)),
+            ),
+            slow.layer("L2").clips,
+        )
+        assertEquals(30 * sec, slow.clip("tram").startUs)
+        assertShownEqualsHeard(slow)
+
+        val fast = applyAndCheckInverse(SetSpeed("talk", Speed(rate = 2.0)), captioned)
+        assertEquals(fastCaptions, fast.layer("L2").clips)
+        assertEquals(15 * sec, fast.clip("tram").startUs)
+        assertEquals(captioned.links, fast.links)
+        assertShownEqualsHeard(fast)
+
+        assertEquals(captioned.layer("L2"), SetSpeed("talk", Speed()).apply(fast).layer("L2"))
+    }
+
+    @Test
+    fun aRampMovesCaptionsWithinARoundingTolerance() {
+        val ramped = applyAndCheckInverse(SetSpeed("talk", Speed(ramp = "hero")), captioned)
+        assertShownNearHeard(ramped)
+    }
+
+    @Test
+    fun reverseListsCaptionWordsInPlayOrder() {
+        val reversed = applyAndCheckInverse(SetSpeed("talk", Speed(reverse = true)), captioned)
+        assertEquals(
+            listOf(
+                caption("c2", 15.0, 17.0, word("here", 0.4, 1.1), word("Finally", 1.1, 2.0)),
+                caption(
+                    "c1",
+                    17.0,
+                    18.5,
+                    word("it", 0.1, 0.3),
+                    word("made", 0.7, 1.1),
+                    word("We", 1.1, 1.5),
+                ),
+                caption("c0", 18.5, 20.0, word("Hi", 1.0, 1.5)),
+            ),
+            reversed.layer("L2").clips,
+        )
+        for (clip in reversed.layer("L2").clips) {
+            val words = clip.caption!!.words
+            assertEquals(words.sortedBy { it.startUs }, words)
+        }
+        assertShownEqualsHeard(reversed)
+
+        val forward = SetSpeed("talk", Speed()).apply(reversed)
+        assertEquals(captioned.layer("L2"), forward.layer("L2"))
+    }
+
+    @Test
+    fun aDetachedSoundOfTheSameMediaKeepsCaptionsWithTheSoundAfterAJOrLCut() {
+        val extracted = ExtractAudio("talk", ids("S", "L3", "gS")).apply(captioned)
+        assertEquals(
+            fastCaptions,
+            SetSpeed("S", Speed(rate = 2.0)).apply(extracted).layer("L2").clips,
+        )
+        assertEquals(
+            fastCaptions,
+            SetSpeed("talk", Speed(rate = 2.0)).apply(extracted).layer("L2").clips,
+        )
+
+        val trimmed = TrimClip("S", Edge.Start, 11 * sec).apply(extracted)
+        val before = captioned.layer("L2")
+        assertEquals(before, SetSpeed("S", Speed(rate = 2.0)).apply(trimmed).layer("L2"))
+        assertEquals(before, SetSpeed("talk", Speed(rate = 2.0)).apply(trimmed).layer("L2"))
+    }
+
+    @Test
+    fun theLinkedToolShiftsAnotherClipsCaptionsInstead() {
+        val d0 = caption("d0", 20.0, 21.5, word("Tram", 0.0, 0.5))
+        val withD0 = captioned.updateLayer("L2") { it.withClip(d0) }
+            .addLink("gd", listOf("tram", "d0"))
+        val linked = LinkClips("talk", "tram").apply(withD0)
+
+        val fast = SetSpeed("talk", Speed(rate = 2.0)).apply(linked)
+        assertEquals(fastCaptions, fast.layer("L2").clips.filter { it.id != "d0" })
+        assertEquals(caption("d0", 15.0, 16.5, word("Tram", 0.0, 0.5)), fast.clip("d0"))
+        assertEquals(15 * sec, fast.clip("tram").startUs)
+
+        val slow = SetSpeed("talk", Speed(rate = 0.5)).apply(linked)
+        assertEquals(30 * sec, slow.clip("d0").startUs)
+    }
+
+    @Test
+    fun aLockedCaptionsLayerRefusesTheSpeedChange() {
+        val locked = captioned.updateLayer("L2") { it.copy(locked = true) }
+        val rejected = assertThrows(EditRejected::class.java) {
+            SetSpeed("talk", Speed(rate = 2.0)).apply(locked)
+        }
+        assertEquals(EditRejected.Reason.LayerLocked, rejected.reason)
+    }
+
+    @Test
+    fun aClipInTheWayRefusesAnOverlapAtPlacement() {
+        val x = caption("x", 15.0, 15.5)
+        val withX = captioned.updateLayer("L2") { it.withClip(x) }
+
+        val rejected = assertThrows(EditRejected::class.java) {
+            SetSpeed("talk", Speed(rate = 0.5)).apply(withX)
+        }
+        assertEquals(EditRejected.Reason.Overlap, rejected.reason)
+
+        val fast = SetSpeed("talk", Speed(rate = 2.0)).apply(withX)
+        assertEquals(x, fast.clip("x"))
+    }
+
+    @Test
+    fun autoCaptionsOnAReversedClipListsWordsInPlayOrder() {
+        val reversed = SetSpeed("talk", Speed(reverse = true)).apply(captioned)
+        val recaptioned = CreateCaptions(listOf("talk")).apply(reversed)
+
+        val captionClips =
+            recaptioned.layers.flatMap { it.clips }.filter { it.type == ClipType.Caption }
+        assertTrue(captionClips.isNotEmpty())
+        for (clip in captionClips) {
+            val words = clip.caption!!.words
+            assertEquals(words.sortedBy { it.startUs }, words)
+            words.forEach {
+                assertTrue(it.startUs >= 0)
+                assertTrue(it.endUs <= clip.durationUs)
+            }
+        }
+        assertShownEqualsHeard(recaptioned)
     }
 
     private fun ids(vararg values: String): () -> String {
