@@ -2,9 +2,13 @@
 # and Android lint. The debug APK is attached to each run.
 #
 # Actions are pinned to commit SHAs. Gradle caching comes from setup-java (MIT); we don't use
-# gradle/actions/setup-gradle because its caching component is proprietary since v6. A second
-# cache (actions/cache, MIT) holds Robolectric's downloaded Android jars, which setup-java's
-# Gradle cache does not cover.
+# gradle/actions/setup-gradle because its caching component is proprietary since v6. setup-java
+# restores its Gradle cache only under the exact hash of the build files, and saves it only from
+# a green job, so a build-file change or a red run leaves main without a cache. A second cache
+# (actions/cache, MIT) holds just Gradle's downloaded dependencies, keyed by their file list, to
+# cover that window: it restores the newest entry on a miss and saves after red runs too. A third
+# cache (also actions/cache) holds Robolectric's downloaded Android jars, which neither Gradle
+# cache covers.
 name: CI
 
 on:
@@ -35,11 +39,26 @@ jobs:
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Set up JDK 17
+        id: setup-java
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
           java-version: "17"
           cache: gradle
+
+      # setup-java restores its Gradle cache only under the exact hash of the build files, and saves
+      # it only from a green job. This cache holds just Gradle's downloaded dependencies, keyed by
+      # their file list, so a run after a build-file change or after a red run starts from the
+      # newest list instead of downloading everything. When setup-java's cache was found, this
+      # step only looks the key up.
+      - name: Restore Gradle's dependencies
+        id: gradle-deps-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-deps-${{ runner.os }}
+          restore-keys: gradle-deps-${{ runner.os }}-
+          lookup-only: ${{ steps.setup-java.outputs.cache-hit == 'true' }}
 
       # The runner image already has Android SDK platform 37 and the build tools. Native code
       # (RNNoise in ml:voice) builds with the NDK pinned in ml/voice/build.gradle.kts.
@@ -107,6 +126,26 @@ jobs:
       - name: Run Android lint
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
         run: ./gradlew lintDebug
+
+      - name: List Gradle's dependency files
+        id: gradle-deps-list
+        if: ${{ !cancelled() }}
+        run: |
+          dir="$HOME/.gradle/caches/modules-2/files-2.1"
+          if [ -d "$dir" ]; then
+            files=$(cd "$dir" && find . -type f | sort)
+            if [ -n "$files" ]; then
+              echo "key=gradle-deps-${RUNNER_OS}-$(printf '%s\n' "$files" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+              printf '%s\n' "$files" | wc -l
+            fi
+          fi
+
+      - name: Save Gradle's dependencies
+        if: ${{ !cancelled() && steps.gradle-deps-list.outputs.key != '' && steps.gradle-deps-list.outputs.key != steps.gradle-deps-restore.outputs.cache-matched-key }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: ${{ steps.gradle-deps-list.outputs.key }}
 
       - name: Upload test and lint reports
         if: ${{ failure() }}
