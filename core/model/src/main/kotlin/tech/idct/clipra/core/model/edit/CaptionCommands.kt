@@ -60,6 +60,8 @@ class CreateCaptions(
             val words = CaptionSegments.withoutSoundTags(transcript.words)
                 .filter { !(options.removeFillers && it.kind == WordKind.Filler) }
                 .mapNotNull { timelineWord(source, it) }
+                // A reversed clip says them last first (#309).
+                .sortedBy { it.startUs }
             val segments = CaptionSegments.readable(
                 CaptionSegments.split(words, maxChars),
                 maxChars,
