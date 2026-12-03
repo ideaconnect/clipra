@@ -44,7 +44,6 @@ class ModelsScreenTest {
         onCancel = { cancelled += it },
         onRemove = { removed += it },
         onWifiOnly = {},
-        onUseAccelerator = {},
     )
 
     // As in the design: Base and DeepFilterNet 3 installed, with their real sizes on disk.
@@ -76,6 +75,9 @@ class ModelsScreenTest {
         compose.onNodeWithText("574 MB").assertExists()
         compose.onNodeWithText("8.6 MB").assertExists()
         compose.onNodeWithTag("models-wifi-only").assertIsOn()
+        // Every model runs on the CPU for now, so there is no NPU or GPU switch (#305).
+        compose.onNodeWithText("NPU", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("GPU", substring = true).assertDoesNotExist()
         compose.onRoot().captureRoboImage(roborazziOptions = options)
 
         compose.onNodeWithContentDescription("Download Tiny").performClick()
@@ -94,6 +96,8 @@ class ModelsScreenTest {
     fun modelsWithTheirRealSizesInPolish() {
         Locale.setDefault(Locale.forLanguageTag("pl-PL"))
         compose.setContent { ClipraTheme { ModelsScreen(designState, actions) } }
+        compose.onNodeWithText("NPU", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("GPU", substring = true).assertDoesNotExist()
         compose.onRoot().captureRoboImage(roborazziOptions = options)
     }
 

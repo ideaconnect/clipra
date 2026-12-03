@@ -188,7 +188,7 @@ Screens: `Models`, `Models--tiny-downloaded`, `Onboarding`.
 
 - Lists Whisper models, voice cleanup models and offline translation pairs with size and state (Get, Installed, Built in, Default).
 - Shows total storage used by speech and voice models.
-- Download on Wi-Fi only (default on). Use the phone's NPU or GPU when it can (default on).
+- Download on Wi-Fi only (default on). Every model runs on the phone's CPU for now, so the screen has no NPU or GPU switch (#305).
 - Face and subject tracking models are built into the app.
 - Models come straight from their official sources: Whisper from the whisper.cpp project on Hugging Face, DeepFilterNet 3 from its GitHub repository, translation models from Mozilla's Firefox Translations registry. Each file is checked before use.
 - Sizes are real: before a download, the size of the official file; once installed, the size of the files on disk. They are shown in decimal units, as Android's storage settings count them (1 MB = 1,000,000 bytes), so Whisper Base shows 148 MB. The sizes in the design are placeholders.

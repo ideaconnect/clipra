@@ -29,13 +29,6 @@ class SettingsRepository @Inject constructor(private val dataStore: DataStore<Pr
         dataStore.edit { it[CAPTION_MODEL] = id }
     }
 
-    /** Run AI models on the phone's NPU or GPU when it has one. On by default (section 18). */
-    val useAccelerator: Flow<Boolean> = dataStore.data.map { it[USE_ACCELERATOR] ?: true }
-
-    suspend fun setUseAccelerator(enabled: Boolean) {
-        dataStore.edit { it[USE_ACCELERATOR] = enabled }
-    }
-
     /** Onboarding is done (#73): later starts open the projects. */
     val onboarded: Flow<Boolean> = dataStore.data.map { it[ONBOARDED] ?: false }
 
@@ -69,7 +62,6 @@ class SettingsRepository @Inject constructor(private val dataStore: DataStore<Pr
 
     private companion object {
         val WIFI_ONLY_DOWNLOADS = booleanPreferencesKey("wifi_only_downloads")
-        val USE_ACCELERATOR = booleanPreferencesKey("use_accelerator")
         val CAPTION_MODEL = stringPreferencesKey("caption_model")
         val ONBOARDED = booleanPreferencesKey("onboarded")
         val EXPORT_CODEC = stringPreferencesKey("export_codec")
