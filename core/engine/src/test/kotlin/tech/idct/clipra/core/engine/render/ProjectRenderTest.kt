@@ -163,6 +163,22 @@ class ProjectRenderTest {
     }
 
     @Test
+    fun aTransitionNextToAnAdjustmentClipIsNotPlayed() {
+        // Saved by a version that let a transition onto the cut a | fx (#307).
+        val adjustment =
+            Clip("fx", ClipType.Adjustment, startUs = 2_000_000, durationUs = 2_000_000)
+        val withCut = project.copy(
+            layers = listOf(Layer("L1", clips = listOf(videoClip("a", 0), adjustment))),
+            transitions = listOf(Transition("t", "L1", 2_000_000, "dissolve")),
+        )
+        val layer = ProjectRender.timeline(withCut, resolver).layers[0]
+        assertEquals(emptyList<Any>(), layer.transitions)
+        // The adjustment still renders, so its look still draws.
+        assertEquals(listOf("a", "fx"), layer.clips.map { it.id })
+        assertEquals(RenderSource.Adjustment, layer.clips[1].source)
+    }
+
+    @Test
     fun aTransitionLongerThanItsClipsPlaysOnlyWhatFits() {
         // b is 0.3 s long, so at most 0.6 s fits; one saved by an older version may be longer.
         val withCut = project.copy(

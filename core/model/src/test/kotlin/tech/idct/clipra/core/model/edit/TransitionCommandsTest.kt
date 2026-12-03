@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
+import tech.idct.clipra.core.model.ColorGrade
 import tech.idct.clipra.core.model.Easing
 import tech.idct.clipra.core.model.Layer
 import tech.idct.clipra.core.model.MediaRef
@@ -428,6 +429,55 @@ class TransitionCommandsTest {
         history.apply(SplitClip("talk", 12_500_000, newId = ids("talk2")))
         history.apply(DeleteClip("talk"))
         assertEquals("talk2", history.project.cutAfter("prev")!!.to.id)
+        assertEquals(emptyList<Any>(), history.project.transitions)
+    }
+
+    // An adjustment clip has no picture of its own, so it never takes a transition (#307).
+    // L1: a | b (two videos). L2: v (video) | fx | fx2 (adjustments) | w (video).
+    private val adjustmentProject = project.copy(
+        layers = listOf(
+            Layer("L1", clips = listOf(clip("a", 0, 4 * sec), clip("b", 4 * sec, 4 * sec))),
+            Layer(
+                "L2",
+                clips = listOf(
+                    clip("v", 0, 3 * sec),
+                    Clip("fx", ClipType.Adjustment, 3 * sec, 2 * sec),
+                    Clip("fx2", ClipType.Adjustment, 5 * sec, 1 * sec),
+                    clip("w", 6 * sec, 2 * sec),
+                ),
+            ),
+        ),
+    )
+
+    @Test
+    fun anAdjustmentClipMeetsNoCut() {
+        assertEquals(listOf("a" to "b"), adjustmentProject.cuts().map { it.from.id to it.to.id })
+        assertNull(adjustmentProject.cutAfter("v"))
+        assertNull(adjustmentProject.cutAfter("fx"))
+        assertNull(adjustmentProject.cutAfter("fx2"))
+        for (timeUs in listOf(3 * sec, 5 * sec, 6 * sec)) {
+            assertThrows(EditRejected::class.java) {
+                SetTransition("L2", timeUs, "dissolve").apply(adjustmentProject)
+            }
+        }
+    }
+
+    @Test
+    fun applyToAllPutsNoTransitionNextToAnAdjustmentClip() {
+        val edited = ApplyTransitionToAll("dissolve").apply(adjustmentProject)
+        val transition = edited.transitions.single()
+        assertEquals("L1", transition.layerId)
+        assertEquals(4 * sec, transition.cutTimeUs)
+    }
+
+    @Test
+    fun aTransitionSavedNextToAnAdjustmentClipIsDroppedAtTheNextEdit() {
+        // Saved by a version that let a transition onto the cut v | fx.
+        val saved = adjustmentProject.copy(
+            transitions = listOf(Transition("old", "L2", 3 * sec, "dissolve")),
+        )
+        val history = EditHistory(saved)
+        history.apply(SetColor("fx", ColorGrade(saturation = -100f)))
         assertEquals(emptyList<Any>(), history.project.transitions)
     }
 }
