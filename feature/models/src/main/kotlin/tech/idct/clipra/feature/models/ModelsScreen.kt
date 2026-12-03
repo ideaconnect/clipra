@@ -59,7 +59,6 @@ class ModelsActions(
     val onCancel: (AiModel) -> Unit,
     val onRemove: (AiModel) -> Unit,
     val onWifiOnly: (Boolean) -> Unit,
-    val onUseAccelerator: (Boolean) -> Unit,
 )
 
 /**
@@ -92,20 +91,12 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             StorageCard(state.models)
-            Column {
-                SwitchRow(
-                    title = stringResource(R.string.models_wifi_only),
-                    checked = state.wifiOnly,
-                    onCheckedChange = actions.onWifiOnly,
-                    modifier = Modifier.testTag("models-wifi-only"),
-                )
-                SwitchRow(
-                    title = stringResource(R.string.models_accelerator),
-                    checked = state.useAccelerator,
-                    onCheckedChange = actions.onUseAccelerator,
-                    modifier = Modifier.testTag("models-accelerator"),
-                )
-            }
+            SwitchRow(
+                title = stringResource(R.string.models_wifi_only),
+                checked = state.wifiOnly,
+                onCheckedChange = actions.onWifiOnly,
+                modifier = Modifier.testTag("models-wifi-only"),
+            )
             GROUPS.forEach { (group, title) ->
                 val models = state.models.filter { it.model.group == group }
                 if (models.isEmpty()) return@forEach

@@ -14,12 +14,8 @@ import tech.idct.clipra.core.models.ModelManager
 import tech.idct.clipra.core.models.ModelState
 import javax.inject.Inject
 
-/** What the AI models screen shows: every model with its state, and the two settings. */
-data class ModelsUiState(
-    val models: List<ModelState> = emptyList(),
-    val wifiOnly: Boolean = true,
-    val useAccelerator: Boolean = true,
-)
+/** What the AI models screen shows: every model with its state, and the Wi-Fi setting. */
+data class ModelsUiState(val models: List<ModelState> = emptyList(), val wifiOnly: Boolean = true)
 
 @HiltViewModel
 class ModelsViewModel @Inject constructor(
@@ -29,7 +25,6 @@ class ModelsViewModel @Inject constructor(
     val state: StateFlow<ModelsUiState> = combine(
         manager.models,
         settings.wifiOnlyDownloads,
-        settings.useAccelerator,
         ::ModelsUiState,
     ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), ModelsUiState())
 
@@ -47,10 +42,6 @@ class ModelsViewModel @Inject constructor(
 
     fun setWifiOnly(enabled: Boolean) {
         viewModelScope.launch { manager.setWifiOnly(enabled) }
-    }
-
-    fun setUseAccelerator(enabled: Boolean) {
-        viewModelScope.launch { settings.setUseAccelerator(enabled) }
     }
 
     private companion object {

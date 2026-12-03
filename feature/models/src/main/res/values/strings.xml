@@ -5,7 +5,6 @@
     <string name="models_storage">speech and voice models on this phone</string>
     <string name="models_offline">Face and subject tracking is built in. Everything runs offline and nothing you edit is sent anywhere.</string>
     <string name="models_wifi_only">Download on Wi-Fi only</string>
-    <string name="models_accelerator">Use the phone\'s NPU or GPU when it can</string>
     <string name="models_group_captions">Captions · Whisper</string>
     <string name="models_group_voice">Voice cleanup</string>
     <string name="models_group_translation">Caption translation · offline, per language pair</string>

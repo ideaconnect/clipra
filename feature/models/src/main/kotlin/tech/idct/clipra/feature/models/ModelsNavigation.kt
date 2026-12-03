@@ -59,7 +59,6 @@ private fun ModelsDestination(onBack: () -> Unit, viewModel: ModelsViewModel = h
                 onCancel = viewModel::cancel,
                 onRemove = viewModel::remove,
                 onWifiOnly = viewModel::setWifiOnly,
-                onUseAccelerator = viewModel::setUseAccelerator,
             ),
         )
     }

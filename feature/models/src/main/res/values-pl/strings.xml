@@ -5,7 +5,6 @@
     <string name="models_storage">modeli mowy i głosu na tym telefonie</string>
     <string name="models_offline">Śledzenie twarzy i obiektów jest wbudowane. Wszystko działa offline i nic, co edytujesz, nie jest nigdzie wysyłane.</string>
     <string name="models_wifi_only">Pobieraj tylko przez Wi-Fi</string>
-    <string name="models_accelerator">Używaj NPU lub GPU telefonu, gdy to możliwe</string>
     <string name="models_group_captions">Napisy · Whisper</string>
     <string name="models_group_voice">Czyszczenie głosu</string>
     <string name="models_group_translation">Tłumaczenie napisów · offline, osobno dla pary języków</string>
