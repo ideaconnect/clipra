@@ -176,6 +176,23 @@ class DetachedSoundTest {
     }
 
     @Test
+    fun aFreezeFrameHoldsASoundTrimmedApartToo() {
+        // Trimmed apart: the sound comes in at 3 s, a second after the picture, out of step.
+        val apart = TrimClip("sound", Edge.Start, 3 * sec).apply(detached)
+        val frozen = applyAndCheckInverse(
+            FreezeFrame("street", 4 * sec, 1 * sec, ids("street-2", "sound-2", "g2", "still")),
+            apart,
+        )
+        // It waits while the frame holds, and plays on in sync (#306).
+        assertEquals(1 * sec, frozen.clip("sound").durationUs)
+        assertEquals(5 * sec, frozen.clip("sound-2").startUs)
+        assertEquals(setOf("sound-2"), frozen.linkedPartners("street-2"))
+        frozen.assertInSync("street-2", "sound-2", 7 * sec)
+        // The rest of its layer stays: only a sound in step takes its layer along.
+        assertEquals(9 * sec, frozen.clip("outro").startUs)
+    }
+
+    @Test
     fun aSoundTakesTheFirstFreeLayerAtItsTime() {
         val voice = music("voice", 500_000).copy(durationUs = 2 * sec)
         // L2 has music at 0-1 s, so the voiceover goes on a new layer on top.
