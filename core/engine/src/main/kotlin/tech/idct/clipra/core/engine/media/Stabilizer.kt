@@ -15,10 +15,13 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import tech.idct.clipra.core.model.CameraStep
 import tech.idct.clipra.core.model.Clip
@@ -93,6 +96,26 @@ class Stabilizer @Inject constructor(
         for (clip in project.layers.flatMap { it.clips }) {
             if (clip.stabilize == null) continue
             clip.source?.let { project.asset(it.mediaId) }?.let(::request)
+        }
+    }
+
+    /**
+     * Analyses the media of every stabilized video clip (#304) whose analysis isn't done,
+     * blocking, before an export: so the export is steadied as the preview is once the analysis
+     * lands. A media the background job is analysing is waited for. A media that can't be read
+     * leaves its clips unsteadied; it is tried once, however many clips play it. A cancel of the
+     * calling coroutine stops the analysis at its next batch of frames.
+     */
+    suspend fun prepareAll(project: Project) {
+        val export = currentCoroutineContext()
+        val assets = project.layers.flatMap { it.clips }
+            // The clips `CameraMotion.over` steadies.
+            .filter { it.stabilize != null && it.type == ClipType.Video }
+            .mapNotNull { clip -> clip.source?.let { project.asset(it.mediaId) } }
+            .distinctBy { it.id }
+        for (asset in assets) {
+            export.ensureActive()
+            prepare(asset) { !export.isActive }
         }
     }
 

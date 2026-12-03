@@ -33,6 +33,7 @@ import tech.idct.clipra.core.engine.media.MediaCache
 import tech.idct.clipra.core.engine.media.ProjectMediaResolver
 import tech.idct.clipra.core.engine.media.ReversedSounds
 import tech.idct.clipra.core.engine.media.SoundAnalyzer
+import tech.idct.clipra.core.engine.media.Stabilizer
 import tech.idct.clipra.core.engine.media.VoiceCleaner
 import tech.idct.clipra.core.engine.render.CompositionFactory
 import tech.idct.clipra.core.engine.render.PauseGate
@@ -69,8 +70,9 @@ class ExportFailedException(val failure: ExportFailure, cause: Throwable? = null
  * Renders a project from its original media (#57): the same layer compositor as the preview, at
  * the export size, frame rate, codec and bitrate of [ExportSettings], with Transformer. The video
  * is written to a cache file, then published to MediaStore in Movies/Clipra. Cleaned voices
- * (#39) and reversed clips' sound (#22) that are not ready yet are made first, so the export
- * never has the noisy sound or a silent reversed clip, and normalized clips (#37) are measured on
+ * (#39), person masks (#50), the stabilization analysis (#54) and reversed clips' sound (#22)
+ * that are not ready yet are made first, so the export never has the noisy sound, an uncut or
+ * unsteadied clip (#304) or a silent reversed clip, and normalized clips (#37) are measured on
  * the sound they play, so they land on their target. Below Android 12 the media's sound decoded
  * to PCM (#268) is made first too, so the export mixes the samples the preview played.
  */
@@ -80,6 +82,7 @@ class ExportRenderer(
     private val cache: MediaCache,
     private val voices: VoiceCleaner? = null,
     private val cutouts: Cutouts? = null,
+    private val stabilizer: Stabilizer? = null,
 ) {
     private val reversedSounds = ReversedSounds(context, cache)
     private val decodedSounds = DecodedSounds(context, cache)
@@ -104,6 +107,8 @@ class ExportRenderer(
         val size = settings.outputSize(project)
         voices?.let { prepareVoices(it, project) }
         cutouts?.let { prepareCutouts(it, project) }
+        // The analysis is CPU work, as in its worker.
+        stabilizer?.let { withContext(Dispatchers.Default) { it.prepareAll(project) } }
         // After the voices: a reversed clip plays its cleaned voice back to front.
         withContext(Dispatchers.IO) { reversedSounds.requestAll(project) }
         // Below Android 12 the clips play their media's sound decoded to PCM, as in the preview.
