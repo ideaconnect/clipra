@@ -62,8 +62,12 @@ data class Cut(val layerId: String, val from: Clip, val to: Clip) {
     val maxTransitionUs: Long get() = minOf(from.durationUs, to.durationUs) * 2
 }
 
-/** Clips that can take transitions: those with a picture of their own. */
-private val Clip.hasPicture: Boolean get() = type != ClipType.Audio && type != ClipType.Caption
+/**
+ * Clips that can take transitions: those with a picture of their own. An adjustment clip has
+ * none (#23): it changes the layers below it, and a transition there dropped its look (#307).
+ */
+private val Clip.hasPicture: Boolean
+    get() = type != ClipType.Audio && type != ClipType.Caption && type != ClipType.Adjustment
 
 /** Every cut between two picture clips, layer by layer, in time order. */
 fun Project.cuts(): List<Cut> = layers.flatMap { layer ->
