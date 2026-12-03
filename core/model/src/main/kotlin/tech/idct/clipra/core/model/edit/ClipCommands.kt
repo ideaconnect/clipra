@@ -250,8 +250,10 @@ data class TrimClip(val clipId: String, val edge: Edge, val toUs: Long) : EditCo
 }
 
 /**
- * Holds the frame at [atUs] for [durationUs]: splits the clip there and inserts a still of that
- * frame (speed 0), pushing the rest of the layer later.
+ * Holds the frame at [atUs] for [durationUs]: cuts the clip there as [SplitClip] does (its linked
+ * captions and sounds, its transcript, the way in kept on the left part and the way out on the
+ * right) and inserts a still of that frame (speed 0, no way in or out), pushing the right part and
+ * the rest of the layer later, with their linked partners (#306). Refused where Split is.
  */
 class FreezeFrame(
     private val clipId: String,
@@ -262,50 +264,27 @@ class FreezeFrame(
     override fun apply(project: Project): Project {
         val (layer, clip) = project.clipWithLayer(clipId)
         layer.requireUnlocked()
-        if (clip.type != ClipType.Video || !clip.contains(atUs)) {
+        // Where Split can't cut, the still would run into the clip itself.
+        if (clip.type != ClipType.Video || !clip.canSplitAt(atUs)) {
             throw EditRejected(EditRejected.Reason.OutOfRange)
         }
         val cut = atUs - clip.startUs
         // The frame on screen at the cut, at any speed, forwards or reversed (#22).
         val before = clip.played(0, cut).source
         val frame = (if (clip.speed.reverse) before?.inPointUs else before?.outPointUs) ?: 0
-        val later = layer.clips.filter { it.startUs > atUs }.map { it.id }.toSet()
-        // The detached sound (#41) holds still too: it is cut there and the rest waits.
+        // The detached sound (#41) holds still too: it is cut there and the rest of its layer
+        // waits.
         val sounds = project.inStep(clip).filter { it.type == ClipType.Audio }
-        val soundLater = sounds.flatMap { sound ->
-            project.clipWithLayer(sound.id).first.clips.filter { it.startUs > atUs }.map { it.id }
-        }.toSet()
-        val moving = later + soundLater
-        var edited = project.shiftClips(
-            moving + moving.flatMap {
-                project.linkedPartners(it)
-            },
-            durationUs,
-        )
-        val rightId = newId()
-        val splitsHere = cut >= MIN_CLIP_US && clip.endUs - atUs >= MIN_CLIP_US
-        if (splitsHere) {
-            val left = clip.played(0, cut)
-            val right = clip.played(cut, clip.durationUs).withKeyframesShifted(-cut).copy(
-                id = rightId,
-                startUs = atUs + durationUs,
-            )
-            edited = edited.replaceClip(left).updateLayer(layer.id) { it.withClip(right) }
-            val soundRights = sounds.map { sound ->
-                val soundLayer = project.clipWithLayer(sound.id).first.requireUnlocked()
-                val soundRight = sound.played(cut, sound.durationUs).copy(
-                    id = newId(),
-                    startUs = atUs + durationUs,
-                )
-                edited = edited.replaceClip(sound.played(0, cut))
-                    .updateLayer(soundLayer.id) { it.withClip(soundRight) }
-                soundRight.id
-            }
-            if (soundRights.isNotEmpty()) {
-                edited = edited.addLink(newId(), listOf(rightId) + soundRights)
-            }
-        }
-        // The still holds the clip as it looks at the cut.
+        val layerIds = setOf(layer.id) + sounds.map { project.clipWithLayer(it.id).first.id }
+        var edited = SplitClip(clipId, atUs, newId).apply(project)
+        // The right parts and what comes after them wait, with their linked partners. Read the
+        // partners after the split: the right part's link group exists only then.
+        val waiting = edited.layers.filter { it.id in layerIds }
+            .flatMap { l -> l.clips.filter { it.startUs >= atUs }.map { it.id } }
+            .toSet()
+        val moving = waiting + waiting.flatMap { edited.linkedPartners(it) }
+        edited = edited.shiftClips(moving, durationUs)
+        // The still holds the clip as it looks at the cut. It keeps a loop, as both parts do.
         val still = clip.copy(
             id = newId(),
             startUs = atUs,
@@ -316,6 +295,7 @@ class FreezeFrame(
             opacity = Keyframed(clip.opacityAt(cut)),
             mask = clip.maskAt(cut),
             maskKeyframes = emptyList(),
+            animation = clip.animation?.copy(enter = null, exit = null)?.takeIf { !it.isEmpty },
         )
         return edited.updateLayer(layer.id) { it.withClip(still) }
     }

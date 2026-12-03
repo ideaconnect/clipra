@@ -2,9 +2,11 @@ package tech.idct.clipra.core.model.edit
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tech.idct.clipra.core.model.Animation
 import tech.idct.clipra.core.model.CaptionSpec
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
@@ -14,7 +16,10 @@ import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.TextCuts
 import tech.idct.clipra.core.model.TextSpec
+import tech.idct.clipra.core.model.TokenKind
+import tech.idct.clipra.core.model.Transcript
 import tech.idct.clipra.core.model.Word
 import kotlin.math.roundToLong
 
@@ -386,7 +391,7 @@ class ClipCommandsTest {
                 "sunset",
                 atUs = 2 * sec,
                 durationUs = 1 * sec,
-                newId = ids("sunset-2", "still"),
+                newId = ids("sunset-2", "cap-2", "g2", "still"),
             ),
         )
         val still = edited.clip("still")
@@ -395,6 +400,97 @@ class ClipCommandsTest {
         assertEquals(MediaRef("sunset", 3 * sec, 3 * sec), still.source)
         assertEquals(3 * sec, edited.clip("sunset-2").startUs)
         assertEquals(5 * sec, edited.clip("tram").startUs)
+        // The caption across the point is cut, and its right part waits with the clip's (#306).
+        assertEquals(3 * sec, edited.clip("cap-2").startUs)
+        assertEquals(setOf("cap-2"), edited.linkedPartners("sunset-2"))
+    }
+
+    /** Freezes talk's frame at 12.5 s, between "made" and "it", for 1 s. */
+    private fun freezeTalk() = FreezeFrame(
+        "talk",
+        atUs = 12_500_000,
+        durationUs = 1 * sec,
+        newId = ids("talk-2", "c1-2", "g2", "still"),
+    )
+
+    @Test
+    fun freezeFrameCutsTheCaptionsAndKeepsTheLaterOnesOnTheirWords() {
+        val edited = applyAndCheckInverse(freezeTalk(), on = captioned)
+        assertEquals(setOf("c0", "c1"), edited.linkedPartners("talk"))
+        assertEquals(setOf("c1-2", "c2"), edited.linkedPartners("talk-2"))
+        // "it" is heard 1 s later, and so is its caption.
+        assertEquals(listOf("We", "made"), edited.clip("c1").caption!!.words.map { it.text })
+        assertEquals(12_500_000L, edited.clip("c1").endUs)
+        assertEquals(listOf(word("it", 0.2, 0.4)), edited.clip("c1-2").caption!!.words)
+        assertEquals(13_500_000L, edited.clip("c1-2").startUs)
+        assertEquals(14 * sec, edited.clip("c2").startUs)
+        assertEquals(21 * sec, edited.clip("tram").startUs)
+    }
+
+    @Test
+    fun freezeFrameKeepsTheRightPartsWordsForEditByText() {
+        // In media time: talk plays its media from 0 s at 10 s.
+        val words = listOf(
+            word("Hi", 0.0, 0.5),
+            word("We", 1.5, 1.9),
+            word("made", 1.9, 2.3),
+            word("it", 2.7, 2.9),
+            word("Finally", 3.0, 3.9),
+            word("here", 3.9, 4.6),
+        )
+        val transcribed = captioned.copy(transcripts = listOf(Transcript("talk", "en", words)))
+        val edited = applyAndCheckInverse(freezeTalk(), on = transcribed)
+        assertEquals(listOf("talk", "talk-2"), edited.transcripts.map { it.clipId })
+        assertEquals(
+            edited.transcripts.first { it.clipId == "talk" }.words,
+            edited.transcripts.first { it.clipId == "talk-2" }.words,
+        )
+        val right = TextCuts.sources(edited).first { it.clip.id == "talk-2" }.tokens
+            .filter { it.kind == TokenKind.Word }
+        assertEquals(listOf("it", "Finally", "here"), right.map { it.text })
+        assertEquals(listOf(13_700_000L, 14 * sec, 14_900_000L), right.map { it.startUs })
+    }
+
+    @Test
+    fun freezeFrameKeepsTheWayInOnTheLeftAndTheWayOutOnTheRight() {
+        fun animated(animation: Animation) = captioned.copy(
+            layers = captioned.layers.map { layer ->
+                layer.copy(
+                    clips = layer.clips.map {
+                        if (it.id == "talk") it.copy(animation = animation) else it
+                    },
+                )
+            },
+        )
+        val edited = applyAndCheckInverse(
+            freezeTalk(),
+            on = animated(Animation(enter = "fade", exit = "fade", loop = "ken_burns")),
+        )
+        assertEquals(Animation(enter = "fade", loop = "ken_burns"), edited.clip("talk").animation)
+        assertEquals(Animation(exit = "fade", loop = "ken_burns"), edited.clip("talk-2").animation)
+        // The still neither comes in nor goes out, but keeps moving as both parts do.
+        assertEquals(Animation(loop = "ken_burns"), edited.clip("still").animation)
+
+        val noLoop = freezeTalk().apply(animated(Animation(enter = "fade", exit = "zoom_out")))
+        assertNull(noLoop.clip("still").animation)
+    }
+
+    @Test
+    fun freezeFrameIsRefusedWhereSplitIs() {
+        // At the clip's edges the still would run into the clip itself.
+        for (at in listOf(0L, 10_000L, 4 * sec - 10_000L)) {
+            val refused = assertThrows(EditRejected::class.java) {
+                FreezeFrame("sunset", atUs = at, durationUs = 1 * sec).apply(project)
+            }
+            assertEquals(EditRejected.Reason.OutOfRange, refused.reason)
+        }
+    }
+
+    @Test
+    fun freezeFrameIsRefusedWhenItsCaptionsAreLocked() {
+        val locked = SetLayerLocked("L2", true).apply(captioned)
+        val refused = assertThrows(EditRejected::class.java) { freezeTalk().apply(locked) }
+        assertEquals(EditRejected.Reason.LayerLocked, refused.reason)
     }
 
     @Test
