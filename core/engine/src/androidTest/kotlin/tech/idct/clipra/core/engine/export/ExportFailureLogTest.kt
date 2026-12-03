@@ -19,6 +19,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import tech.idct.clipra.core.engine.media.Cutouts
 import tech.idct.clipra.core.engine.media.MediaCache
+import tech.idct.clipra.core.engine.media.Stabilizer
 import tech.idct.clipra.core.engine.media.VoiceCleaner
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
@@ -88,6 +89,7 @@ class ExportFailureLogTest {
             cache,
             VoiceCleaner(context, cache, ModelStore(File(context.filesDir, "models"))),
             Cutouts(context, cache),
+            Stabilizer(context, cache),
         )
         val before = logged().count(::isFailure)
 

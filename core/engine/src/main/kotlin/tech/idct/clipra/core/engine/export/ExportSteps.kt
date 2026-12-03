@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import tech.idct.clipra.core.engine.media.Cutouts
 import tech.idct.clipra.core.engine.media.MediaCache
+import tech.idct.clipra.core.engine.media.Stabilizer
 import tech.idct.clipra.core.engine.media.VoiceCleaner
 import tech.idct.clipra.core.engine.render.PauseGate
 import tech.idct.clipra.core.model.Project
@@ -58,8 +59,9 @@ internal class DefaultExportSteps(
     cache: MediaCache,
     voices: VoiceCleaner,
     cutouts: Cutouts,
+    stabilizer: Stabilizer,
 ) : ExportSteps {
-    private val renderer = ExportRenderer(context, cache, voices, cutouts)
+    private val renderer = ExportRenderer(context, cache, voices, cutouts, stabilizer)
     private val extras = ExportExtras(context)
 
     override suspend fun render(

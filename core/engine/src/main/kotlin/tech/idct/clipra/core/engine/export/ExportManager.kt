@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tech.idct.clipra.core.engine.media.Cutouts
 import tech.idct.clipra.core.engine.media.MediaCache
+import tech.idct.clipra.core.engine.media.Stabilizer
 import tech.idct.clipra.core.engine.media.VoiceCleaner
 import tech.idct.clipra.core.engine.render.PauseGate
 import tech.idct.clipra.core.model.Project
@@ -110,8 +111,9 @@ class ExportManager internal constructor(
         cache: MediaCache,
         voices: VoiceCleaner,
         cutouts: Cutouts,
+        stabilizer: Stabilizer,
     ) : this(
-        DefaultExportSteps(context, cache, voices, cutouts),
+        DefaultExportSteps(context, cache, voices, cutouts, stabilizer),
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     )
 

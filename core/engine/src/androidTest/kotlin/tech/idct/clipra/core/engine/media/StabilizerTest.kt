@@ -17,8 +17,10 @@ import tech.idct.clipra.core.model.Easing
 import tech.idct.clipra.core.model.Keyframe
 import tech.idct.clipra.core.model.Keyframed
 import tech.idct.clipra.core.model.Layer
+import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.Stabilization
 import tech.idct.clipra.core.model.Stabilizing
 import tech.idct.clipra.core.model.Transform
 import tech.idct.clipra.core.model.export.ExportSettings
@@ -32,7 +34,8 @@ import kotlin.math.sin
 /**
  * Video stabilization's analysis (#54) on a handheld-looking test clip: MediaPipe's test portrait
  * (public domain) shaken and slowly panned by keyframes, exported by Clipra at 1080 × 1920. The
- * camera path found matches the shake that was put in, and steadied, the clip keeps its pan.
+ * camera path found matches the shake that was put in, and steadied, the clip keeps its pan. An
+ * export made before the analysis ran is steadied too (#304).
  */
 @RunWith(AndroidJUnit4::class)
 class StabilizerTest {
@@ -101,6 +104,50 @@ class StabilizerTest {
         assertTrue("pan ${after[75] - after[15]}", after[75] - after[15] > 0.025f)
     }
 
+    @Test
+    fun anExportBeforeTheAnalysisIsSteadied() = runBlocking {
+        val photo =
+            Clip("p", ClipType.Photo, 0, 3_000_000, MediaRef("portrait", 0, 0), transform = shake)
+        val shaken = MediaInspector.inspect(context, Uri.fromFile(clip(photo)))
+        // A stabilized clip of it, exported with nothing analysed yet.
+        val project = Project(
+            id = "stabilizer-export-test",
+            name = "Stabilizer export test",
+            media = listOf(shaken),
+            layers = listOf(
+                Layer(
+                    "L1",
+                    clips = listOf(
+                        Clip(
+                            "v",
+                            ClipType.Video,
+                            0,
+                            shaken.durationUs,
+                            MediaRef(shaken.id, 0, shaken.durationUs),
+                            stabilize = Stabilization(),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val cache = MediaCache(File(root, "steadied").apply { deleteRecursively() })
+        val renderer = ExportRenderer(context, cache, stabilizer = Stabilizer(context, cache))
+        val exported = renderer.render(project, ExportSettings(), PauseGate()) { }.file
+
+        val before = shakeOf(shaken)
+        val after = shakeOf(MediaInspector.inspect(context, Uri.fromFile(exported)))
+        Log.i(TAG, "mean |dx| per frame: shaken $before, exported $after")
+        assertTrue("shaken $before, exported $after", after < before * STEADIED)
+    }
+
+    /** How far [asset]'s picture moves across from frame to frame, on average, in widths. */
+    private fun shakeOf(asset: MediaAsset): Double {
+        val cache = MediaCache(File(root, "shake").apply { deleteRecursively() })
+        val stabilizer = Stabilizer(context, cache)
+        assertTrue(stabilizer.prepare(asset))
+        return stabilizer.motion(asset)!!.steps.drop(1).map { abs(it.dx.toDouble()) }.average()
+    }
+
     /** [photo] of the portrait exported at 1080 × 1920. */
     private suspend fun clip(photo: Clip): File {
         root.mkdirs()
@@ -135,6 +182,13 @@ class StabilizerTest {
 
     private companion object {
         const val TAG = "StabilizerTest"
+
+        /**
+         * The share of the shake an export of the stabilized clip may keep. On the Pixel 9
+         * emulator it kept 18 %, and all of it when the export didn't analyse the clip first.
+         */
+        const val STEADIED = 0.5
+
         const val PORTRAIT_URL = "https://storage.googleapis.com/mediapipe-assets/portrait.jpg"
         const val PORTRAIT_SHA256 =
             "a6f11efaa834706db23f275b6115058fa87fc7f14362681e6abe14e82749de3e"
