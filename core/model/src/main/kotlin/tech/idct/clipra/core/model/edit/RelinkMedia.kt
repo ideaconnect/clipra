@@ -66,25 +66,27 @@ data class RelinkMedia(val mediaId: String, val asset: MediaAsset) : EditCommand
          * with the same effects. Where [asset] is long enough for the clip's out point, it plays
          * the same part; where it is long enough for the part's length only, the part moves back
          * just enough to end with [asset]; where it is shorter still, the clip plays all of it
-         * and gets shorter. A photo has no part to fit.
+         * and gets shorter. A photo has no part to fit. A freeze frame's still keeps the part it
+         * was frozen from (#318), with the same points, in [asset].
          */
         fun fit(clip: Clip, asset: MediaAsset): Clip {
             val source = clip.source ?: return clip
+            val moved = clip.copy(frozenFrom = clip.frozenFrom?.copy(mediaId = asset.id))
             val same = source.copy(mediaId = asset.id)
-            if (asset.kind == MediaKind.Photo) return clip.copy(source = same)
+            if (asset.kind == MediaKind.Photo) return moved.copy(source = same)
             val length = asset.durationUs
             val span = source.outPointUs - source.inPointUs
             return when {
-                source.outPointUs <= length -> clip.copy(source = same)
+                source.outPointUs <= length -> moved.copy(source = same)
 
                 span <= length ->
-                    clip.copy(source = same.copy(inPointUs = length - span, outPointUs = length))
+                    moved.copy(source = same.copy(inPointUs = length - span, outPointUs = length))
 
                 // A held frame (speed 0) keeps its length; anything else plays all of [asset].
                 clip.speed.ramp == null && clip.speed.rate <= 0 ->
-                    clip.copy(source = MediaRef(asset.id, 0, length))
+                    moved.copy(source = MediaRef(asset.id, 0, length))
 
-                else -> clip.copy(
+                else -> moved.copy(
                     source = MediaRef(asset.id, 0, length),
                     durationUs = minOf(
                         clip.durationUs,

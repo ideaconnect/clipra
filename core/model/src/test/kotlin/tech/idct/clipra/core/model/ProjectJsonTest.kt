@@ -1,7 +1,9 @@
 package tech.idct.clipra.core.model
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
@@ -9,6 +11,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tech.idct.clipra.core.model.edit.FreezeFrame
 
 class ProjectJsonTest {
     private val projectJson = ProjectJson()
@@ -112,6 +115,31 @@ class ProjectJsonTest {
         val document = projectJson.encodeToObject(project)
         val withExtra = JsonObject(document + ("futureField" to JsonPrimitive(true)))
         assertEquals(project, projectJson.decode(withExtra.toString()))
+    }
+
+    @Test
+    fun aFreezeFramesPartRoundTripsAndOtherClipsWriteNone() {
+        // c1 (media 0.5-9.7 s) frozen at 3.5 s: the still holds media 4 s, steadied over the left
+        // part's 0.5-4 s (#318).
+        val ids = ArrayDeque(listOf("c1-2", "t1-2", "g2", "s1"))
+        val withStill = FreezeFrame("c1", atUs = 3_500_000, newId = { ids.removeFirst() })
+            .apply(project)
+
+        val text = projectJson.encode(withStill)
+
+        assertEquals(withStill, projectJson.decode(text))
+        val clips = Json.parseToJsonElement(text).jsonObject["layers"]!!.jsonArray
+            .flatMap { it.jsonObject["clips"]!!.jsonArray }.map { it.jsonObject }
+            .associateBy { it["id"]!!.jsonPrimitive.content }
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"mediaId":"sha256-abc","inPointUs":500000,"outPointUs":4000000}""",
+            ),
+            clips.getValue("s1")["frozenFrom"],
+        )
+        for (id in listOf("c1", "c1-2", "t1", "t1-2")) {
+            assertFalse(id, "frozenFrom" in clips.getValue(id))
+        }
     }
 
     @Test

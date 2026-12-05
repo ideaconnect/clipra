@@ -48,9 +48,12 @@ data class CameraMotion(val aspect: Float, val steps: List<CameraStep>) {
         return Stabilizing.stabilize(playedBy(clip), settings.strength, aspect)
     }
 
-    /** The steps into the frames [clip] plays. */
+    /**
+     * The steps into the frames [clip] plays, or, for a freeze frame's still, those of the part
+     * it was frozen from (#318).
+     */
     fun playedBy(clip: Clip): List<CameraStep> {
-        val source = clip.source ?: return emptyList()
+        val source = clip.frozenFrom ?: clip.source ?: return emptyList()
         val from = minOf(source.inPointUs, source.outPointUs)
         val to = maxOf(source.inPointUs, source.outPointUs)
         return steps.filter { it.timeUs in from..to }

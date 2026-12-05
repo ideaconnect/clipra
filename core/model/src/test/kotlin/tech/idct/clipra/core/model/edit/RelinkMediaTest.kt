@@ -154,6 +154,22 @@ class RelinkMediaTest {
     }
 
     @Test
+    fun anotherFileTakesAFreezeFramesPartAlong() {
+        // tram-a frozen at 2 s: the still holds media 2 s and is steadied over 0-2 s (#318).
+        val ids = ArrayDeque(listOf("tram-a-2", "still"))
+        val frozen = FreezeFrame("tram-a", atUs = 2 * sec, newId = { ids.removeFirst() })
+            .apply(project)
+        assertEquals(MediaRef("tram", 0, 2 * sec), frozen.clip("still").frozenFrom)
+        val other = tram.copy(id = "tram-hd", uri = "content://84", durationUs = 12 * sec)
+
+        val edited = RelinkMedia("tram", other).apply(frozen)
+
+        val still = edited.clip("still")
+        assertEquals(MediaRef("tram-hd", 2 * sec, 2 * sec), still.source)
+        assertEquals(MediaRef("tram-hd", 0, 2 * sec), still.frozenFrom)
+    }
+
+    @Test
     fun aPartPastTheEndOfAShorterFileMovesBackJustEnough() {
         val other = tram.copy(id = "tram-cut", uri = "content://85", durationUs = 8 * sec)
 
