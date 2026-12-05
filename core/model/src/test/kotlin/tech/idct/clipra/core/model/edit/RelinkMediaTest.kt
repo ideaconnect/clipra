@@ -154,6 +154,56 @@ class RelinkMediaTest {
     }
 
     @Test
+    fun anotherFileTakesAFreezeFramesPartAlong() {
+        // tram-a frozen at 2 s: the still holds media 2 s and is steadied over 0-2 s (#318).
+        val ids = ArrayDeque(listOf("tram-a-2", "still"))
+        val frozen = FreezeFrame("tram-a", atUs = 2 * sec, newId = { ids.removeFirst() })
+            .apply(project)
+        assertEquals(MediaRef("tram", 0, 2 * sec), frozen.clip("still").frozenFrom)
+        val other = tram.copy(id = "tram-hd", uri = "content://84", durationUs = 12 * sec)
+
+        val edited = RelinkMedia("tram", other).apply(frozen)
+
+        val still = edited.clip("still")
+        assertEquals(MediaRef("tram-hd", 2 * sec, 2 * sec), still.source)
+        assertEquals(MediaRef("tram-hd", 0, 2 * sec), still.frozenFrom)
+    }
+
+    @Test
+    fun aShorterFileFitsAFreezeFramesPartAsTheLeftPart() {
+        // tram-a as 4 s playing media 1-5 s, frozen at 3 s: the left part plays 1-4 s and the
+        // still holds 4 s, or reversed 2-5 s and 2 s. Each file below is too short for the left
+        // part's out point, so that part moves back or covers the whole file, and the still is
+        // steadied over what the left part plays then (#318).
+        val cases = listOf(
+            // Long enough for the left part, not for the held frame.
+            Triple(false, 3_500_000L, MediaRef("tram-cut", 500_000, 3_500_000)),
+            // Shorter than the left part.
+            Triple(false, 2_500_000L, MediaRef("tram-cut", 0, 2_500_000)),
+            Triple(true, 4_500_000L, MediaRef("tram-cut", 1_500_000, 4_500_000)),
+            Triple(true, 2_500_000L, MediaRef("tram-cut", 0, 2_500_000)),
+        )
+        for ((reverse, length, part) in cases) {
+            val walk = project.clip("tram-a").copy(
+                durationUs = 4 * sec,
+                source = MediaRef("tram", 1 * sec, 5 * sec),
+                speed = Speed(reverse = reverse),
+            )
+            val ids = ArrayDeque(listOf("tram-a-2", "still"))
+            val frozen = FreezeFrame("tram-a", atUs = 3 * sec, newId = { ids.removeFirst() })
+                .apply(project.replaceClip(walk))
+            val other = tram.copy(id = "tram-cut", uri = "content://85", durationUs = length)
+
+            val edited = RelinkMedia("tram", other).apply(frozen)
+
+            val case = "reverse $reverse, file $length us"
+            assertEquals(case, part, edited.clip("tram-a").source)
+            assertEquals(case, part, edited.clip("still").frozenFrom)
+            assertEquals(case, frozen.clip("still").durationUs, edited.clip("still").durationUs)
+        }
+    }
+
+    @Test
     fun aPartPastTheEndOfAShorterFileMovesBackJustEnough() {
         val other = tram.copy(id = "tram-cut", uri = "content://85", durationUs = 8 * sec)
 

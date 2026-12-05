@@ -284,7 +284,9 @@ class FreezeFrame(
             .toSet()
         val moving = waiting + waiting.flatMap { edited.linkedPartners(it) }
         edited = edited.shiftClips(moving, durationUs)
-        // The still holds the clip as it looks at the cut. It keeps a loop, as both parts do.
+        // The still holds the clip as it looks at the cut. It keeps a loop, as both parts do, and
+        // the steadied look: it is stabilized over what the left part plays (#318), or over the
+        // first part when the clip is a still already, since its own part is a single moment.
         val still = clip.copy(
             id = newId(),
             startUs = atUs,
@@ -296,6 +298,7 @@ class FreezeFrame(
             mask = clip.maskAt(cut),
             maskKeyframes = emptyList(),
             animation = clip.animation?.copy(enter = null, exit = null)?.takeIf { !it.isEmpty },
+            frozenFrom = clip.frozenFrom ?: before,
         )
         return edited.updateLayer(layer.id) { it.withClip(still) }
     }
@@ -369,6 +372,8 @@ data class ReplaceMedia(val clipId: String, val mediaId: String) : EditCommand {
                 },
             ),
             speed = Speed(),
+            // It plays the new media from its start: no longer a still (#318).
+            frozenFrom = null,
             // Stabilization (#54) is for video only.
             stabilize = clip.stabilize?.takeIf { type == ClipType.Video },
         )

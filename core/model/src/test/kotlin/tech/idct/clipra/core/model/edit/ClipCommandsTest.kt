@@ -16,6 +16,8 @@ import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.Speed
+import tech.idct.clipra.core.model.Stabilization
 import tech.idct.clipra.core.model.TextCuts
 import tech.idct.clipra.core.model.TextSpec
 import tech.idct.clipra.core.model.TokenKind
@@ -491,6 +493,85 @@ class ClipCommandsTest {
         val locked = SetLayerLocked("L2", true).apply(captioned)
         val refused = assertThrows(EditRejected::class.java) { freezeTalk().apply(locked) }
         assertEquals(EditRejected.Reason.LayerLocked, refused.reason)
+    }
+
+    /** [project] with sunset changed by [change]. */
+    private fun sunsetAs(change: (Clip) -> Clip) = project.copy(
+        layers = project.layers.map { layer ->
+            layer.copy(clips = layer.clips.map { if (it.id == "sunset") change(it) else it })
+        },
+    )
+
+    /** Freezes sunset's frame at 2 s for 1 s; the still is "still". */
+    private fun freezeSunset() = FreezeFrame(
+        "sunset",
+        atUs = 2 * sec,
+        durationUs = 1 * sec,
+        newId = ids("sunset-2", "cap-2", "g2", "still"),
+    )
+
+    @Test
+    fun freezeFrameStabilizesTheStillOverTheLeftPart() {
+        // Sunset plays media 1-5 s, so the left part plays 1-3 s, or 3-5 s reversed (#318).
+        val parts = listOf(
+            false to MediaRef("sunset", 1 * sec, 3 * sec),
+            true to MediaRef("sunset", 3 * sec, 5 * sec),
+        )
+        for ((reverse, part) in parts) {
+            val stabilized = sunsetAs {
+                it.copy(stabilize = Stabilization(50), speed = Speed(reverse = reverse))
+            }
+            val edited = applyAndCheckInverse(freezeSunset(), on = stabilized)
+            val still = edited.clip("still")
+            assertEquals(part, edited.clip("sunset").source)
+            assertEquals(part, still.frozenFrom)
+            assertEquals(Stabilization(50), still.stabilize)
+            // The right part is no still.
+            assertNull(edited.clip("sunset-2").frozenFrom)
+        }
+    }
+
+    @Test
+    fun freezeFrameKeepsThePartForAClipWithoutStabilize() {
+        // So that turning Stabilize on for the still later steadies it as the left part.
+        for (reverse in listOf(false, true)) {
+            val edited = applyAndCheckInverse(
+                freezeSunset(),
+                on = sunsetAs { it.copy(speed = Speed(reverse = reverse)) },
+            )
+            val still = edited.clip("still")
+            assertEquals(edited.clip("sunset").source, still.frozenFrom)
+            assertNull(still.stabilize)
+        }
+    }
+
+    @Test
+    fun freezingAStillAgainKeepsTheFirstPart() {
+        val once = freezeSunset().apply(sunsetAs { it.copy(stabilize = Stabilization(50)) })
+        // The still is at 2-3 s; its own part is the single moment at 3 s.
+        val twice = applyAndCheckInverse(
+            FreezeFrame(
+                "still",
+                atUs = 2_500_000,
+                durationUs = 1 * sec,
+                newId = ids("still-2", "still-3"),
+            ),
+            on = once,
+        )
+        for (id in listOf("still", "still-2", "still-3")) {
+            assertEquals(id, MediaRef("sunset", 1 * sec, 3 * sec), twice.clip(id).frozenFrom)
+        }
+    }
+
+    @Test
+    fun replacingAStillsMediaMakesItNoStill() {
+        val frozen = freezeSunset().apply(sunsetAs { it.copy(stabilize = Stabilization(50)) })
+        // The same media: the clip now plays it from its start, so the old part is gone.
+        val replaced = applyAndCheckInverse(ReplaceMedia("still", "sunset"), on = frozen)
+        val clip = replaced.clip("still")
+        assertEquals(MediaRef("sunset", 0, 1 * sec), clip.source)
+        assertEquals(Speed(), clip.speed)
+        assertNull(clip.frozenFrom)
     }
 
     @Test

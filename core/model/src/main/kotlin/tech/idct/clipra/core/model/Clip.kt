@@ -31,6 +31,13 @@ data class Clip(
     val caption: CaptionSpec? = null,
     val animation: Animation? = null,
     val stabilize: Stabilization? = null,
+    /**
+     * For a still made by Freeze frame: the part of the media that the left part of the cut plays,
+     * up to the held frame. The still's stabilization is worked out over that part, so it keeps
+     * the steadied look of the frame it holds (#318). Copies of a still keep it (the halves of a
+     * split, a duplicate, Extract audio's sound clip); every other clip has null.
+     */
+    val frozenFrom: MediaRef? = null,
     /** Person cutout (#50): the background behind the people in the picture goes. */
     val cutout: Cutout? = null,
     /**

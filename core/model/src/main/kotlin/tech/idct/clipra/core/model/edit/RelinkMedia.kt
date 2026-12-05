@@ -66,31 +66,50 @@ data class RelinkMedia(val mediaId: String, val asset: MediaAsset) : EditCommand
          * with the same effects. Where [asset] is long enough for the clip's out point, it plays
          * the same part; where it is long enough for the part's length only, the part moves back
          * just enough to end with [asset]; where it is shorter still, the clip plays all of it
-         * and gets shorter. A photo has no part to fit.
+         * and gets shorter. A photo has no part to fit. A freeze frame's still fits the part it
+         * was frozen from (#318) by the same rule, so that it stays the part the left part plays
+         * in [asset]; the still itself is a held frame and keeps its length.
          */
         fun fit(clip: Clip, asset: MediaAsset): Clip {
             val source = clip.source ?: return clip
-            val same = source.copy(mediaId = asset.id)
-            if (asset.kind == MediaKind.Photo) return clip.copy(source = same)
+            val fitted = clip.copy(
+                source = fitPart(source, asset),
+                frozenFrom = clip.frozenFrom?.let { fitPart(it, asset) },
+            )
             val length = asset.durationUs
-            val span = source.outPointUs - source.inPointUs
             return when {
-                source.outPointUs <= length -> clip.copy(source = same)
+                asset.kind == MediaKind.Photo -> fitted
 
-                span <= length ->
-                    clip.copy(source = same.copy(inPointUs = length - span, outPointUs = length))
+                source.outPointUs - source.inPointUs <= length -> fitted
 
-                // A held frame (speed 0) keeps its length; anything else plays all of [asset].
-                clip.speed.ramp == null && clip.speed.rate <= 0 ->
-                    clip.copy(source = MediaRef(asset.id, 0, length))
+                // Shorter than the part, so it plays all of [asset]: a held frame (speed 0) keeps
+                // its length, anything else gets shorter.
+                clip.speed.ramp == null && clip.speed.rate <= 0 -> fitted
 
-                else -> clip.copy(
-                    source = MediaRef(asset.id, 0, length),
+                else -> fitted.copy(
                     durationUs = minOf(
                         clip.durationUs,
                         maxOf(MIN_CLIP_US, SpeedCurve.timelineDuration(clip.speed, length)),
                     ),
                 )
+            }
+        }
+
+        /**
+         * [part] of the missing media in [asset]: the same points where [asset] is long enough for
+         * its out point, moved back just enough to end with [asset] where it is long enough for
+         * its length, all of [asset] where it is shorter still. A photo keeps the points.
+         */
+        private fun fitPart(part: MediaRef, asset: MediaAsset): MediaRef {
+            val length = asset.durationUs
+            val span = part.outPointUs - part.inPointUs
+            return when {
+                asset.kind == MediaKind.Photo || part.outPointUs <= length ->
+                    part.copy(mediaId = asset.id)
+
+                span <= length -> MediaRef(asset.id, length - span, length)
+
+                else -> MediaRef(asset.id, 0, length)
             }
         }
 
