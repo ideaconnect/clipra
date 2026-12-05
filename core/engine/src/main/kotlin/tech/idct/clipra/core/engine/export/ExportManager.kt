@@ -124,6 +124,9 @@ class ExportManager internal constructor(
     private var gate = PauseGate()
     private var runningMs = 0L
     private var resumedAt = 0L
+
+    /** Whether the clock (see [onProgress]) has started for the running export. */
+    private var clockStarted = false
     private var timeLeft: TimeLeft? = null
 
     val state: StateFlow<ExportState> = mutableState.asStateFlow()
@@ -156,6 +159,7 @@ class ExportManager internal constructor(
         val gate = PauseGate().also { this.gate = it }
         runningMs = 0
         resumedAt = SystemClock.elapsedRealtime()
+        clockStarted = false
         // Time left follows the work, not the time: a 4K stretch is slower than photos (#183).
         timeLeft = TimeLeft(ExportWork(project, size)::share)
         val previous = job
@@ -279,7 +283,19 @@ class ExportManager internal constructor(
         if (mutableState.value !is ExportState.Running) mutableState.value = ExportState.Idle
     }
 
+    /**
+     * The render's first progress starts the time-left clock (#319): neither the wait for a
+     * cancelled export nor the preparation `render` does first (voices, masks, the
+     * stabilization analysis, sound copies) is render time. A pause before that only closes the
+     * gate; the clock itself starts here, or at the resume when the export is paused when the
+     * first progress comes.
+     */
     private fun onProgress(progress: Float) {
+        if (!clockStarted) {
+            clockStarted = true
+            runningMs = 0
+            resumedAt = SystemClock.elapsedRealtime()
+        }
         mutableState.update { state ->
             val running = state as? ExportState.Running ?: return@update state
             if (running.paused) return@update running
