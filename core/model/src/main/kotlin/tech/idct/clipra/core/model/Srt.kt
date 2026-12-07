@@ -121,10 +121,13 @@ object Srt {
     private fun byteOrderMark(bytes: ByteArray): Pair<Charset, Int>? = when {
         bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() &&
             bytes[2] == 0xBF.toByte() -> Charsets.UTF_8 to 3
+
         bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ->
             Charsets.UTF_16LE to 2
+
         bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() ->
             Charsets.UTF_16BE to 2
+
         else -> null
     }
 
