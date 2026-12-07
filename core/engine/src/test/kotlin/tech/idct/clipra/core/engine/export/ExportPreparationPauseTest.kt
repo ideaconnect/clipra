@@ -153,8 +153,10 @@ class ExportPreparationPauseTest {
         val export = export(stabilized(asset), gate)
         delay(HOLD_MS)
 
-        // Stopped at its first batch: it takes the media's lock and fails nothing. Not a child
-        // of the test, so that a lock held by the paused export fails the test, not hangs it.
+        // The paused export holds no lock of this media, so this prepare takes it; under
+        // Robolectric the media has no frame count, so its analysis ends at once, and the
+        // `{ true }` check keeps it out of `failed`. Not a child of the test, so that a lock
+        // held by the paused export fails the test, not hangs it.
         val second = exports.async { stabilizer.prepare(asset) { true } }
         assertFalse(withTimeout(ENDS_WITHIN_MS) { second.await() })
 
