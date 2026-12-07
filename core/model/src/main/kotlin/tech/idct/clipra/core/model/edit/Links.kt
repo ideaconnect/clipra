@@ -66,7 +66,10 @@ internal fun Project.replaceClip(updated: Clip): Project = copy(
 internal fun Project.addLink(groupId: String, clipIds: List<String>): Project =
     copy(links = links + LinkGroup(groupId, clipIds))
 
-/** Puts [moved] in their new places on their own layers, refusing overlaps and locked layers. */
+/**
+ * Puts [moved] in their new places on their own layers, refusing overlaps, locked layers and a
+ * start before 0.
+ */
 internal fun Project.placeClips(moved: List<Clip>): Project {
     if (moved.isEmpty()) return this
     val ids = moved.map { it.id }.toSet()
@@ -75,6 +78,7 @@ internal fun Project.placeClips(moved: List<Clip>): Project {
             val mine = moved.filter { clip -> layer.clips.any { it.id == clip.id } }
             if (mine.isEmpty()) return@map layer
             layer.requireUnlocked()
+            if (mine.any { it.startUs < 0 }) throw EditRejected(EditRejected.Reason.OutOfRange)
             mine.fold(layer.copy(clips = layer.clips.filter { it.id !in ids })) { l, c ->
                 l.withClip(c)
             }
