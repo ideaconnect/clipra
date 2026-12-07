@@ -481,6 +481,37 @@ class SpeedTest {
     }
 
     @Test
+    fun aSlowDownThatWouldStartACaptionBeforeZeroIsRefused() {
+        // talk trimmed to 1-10 s keeps its caption c0 at 0-1.5 s: c0 reaches 1 s back (#324).
+        val trimmed = TrimClip("talk", Edge.Start, 1 * sec).apply(
+            captioned.copy(
+                layers = listOf(
+                    Layer("L1", clips = listOf(video("talk", 0, 10 * sec))),
+                    Layer("L2", clips = listOf(caption("c0", 0.0, 1.5, word("Hi", 0.0, 0.5)))),
+                ),
+                links = listOf(LinkGroup("g1", listOf("talk", "c0"))),
+                transcripts = emptyList(),
+            ),
+        )
+        fun refusal(from: Project, speed: Speed) = assertThrows(EditRejected::class.java) {
+            SetSpeed("talk", speed).apply(from)
+        }.reason
+
+        // At 0.5x c0 would start at -1 s.
+        assertEquals(EditRejected.Reason.OutOfRange, refusal(trimmed, Speed(rate = 0.5)))
+        // A ramp that starts slower than the clip played, and 0.5x after 2x.
+        val slowStart = Speed(ramp = SpeedCurve.CUSTOM, custom = listOf(0.5f, 1f, 1f))
+        assertEquals(EditRejected.Reason.OutOfRange, refusal(trimmed, slowStart))
+        val fast2 = applyAndCheckInverse(SetSpeed("talk", Speed(rate = 2.0)), trimmed)
+        assertEquals(EditRejected.Reason.OutOfRange, refusal(fast2, Speed(rate = 0.5)))
+        // A locked captions layer still answers first, as in shiftClips.
+        val locked = trimmed.updateLayer("L2") { it.copy(locked = true) }
+        assertEquals(EditRejected.Reason.LayerLocked, refusal(locked, Speed(rate = 0.5)))
+        // A caption over the clip's edge is not refused as such: 2x keeps c0 after 0.
+        assertEquals(caption("c0", 0.5, 1.25, word("Hi", 0.0, 0.25)), fast2.clip("c0"))
+    }
+
+    @Test
     fun autoCaptionsOnAReversedClipListsWordsInPlayOrder() {
         val reversed = SetSpeed("talk", Speed(reverse = true)).apply(captioned)
         val recaptioned = CreateCaptions(listOf("talk")).apply(reversed)
