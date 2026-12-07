@@ -3,6 +3,7 @@ package tech.idct.clipra.core.engine.media
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -21,11 +22,16 @@ import tech.idct.clipra.core.model.Speed
 import tech.idct.clipra.core.models.ModelStore
 
 /**
- * The export's steps that work clip by clip without a stop check of their own (#323): the
- * reversed sounds and the speech finding ask the export's stop check before each clip, so a
- * pause holds them there and a cancel stops them after the clip they are on.
+ * The export's stop check asked before each unit of work, outside the step's own lock (#323):
+ * the reversed sounds and the speech finding ask it before each clip, so a pause holds them
+ * there and a cancel stops them after the clip they are on; the sound copies ask it before each
+ * media instead, and again at every buffer the decoder gives, inside the copy's own lock.
  *
- * Robolectric decodes no sound, so nothing is made here; the checks the steps ask are counted.
+ * Robolectric decodes no sound, so nothing is made here and no buffer is ever given; the checks
+ * the steps ask before their unit of work are counted. The sound copies' test overrides the
+ * class's API 34 with API 29: the copies it reaches are made only below Android 12
+ * (`DecodedSounds.NEEDED`,
+ * `core/engine/src/main/kotlin/tech/idct/clipra/core/engine/media/DecodedSounds.kt:342`).
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
@@ -105,5 +111,21 @@ class PreparationStopChecksTest {
         val stop = Check(stopAt = 1)
         analyzer.requestSpeech(project, stop)
         assertEquals("The clips after the stop were asked", 1, stop.asks)
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun theSoundCopiesAskBeforeEachMediaAndStopWhenTold() {
+        // "a2" plays the media of "a": the copies are made per media, so it is asked once.
+        val project = project(clip("a"), clip("a").copy(id = "a2"), clip("b"), clip("c"))
+        val sounds = DecodedSounds(context, cache)
+
+        val goOn = Check()
+        runBlocking { sounds.prepareAll(project, goOn) }
+        assertEquals(3, goOn.asks)
+
+        val stop = Check(stopAt = 2)
+        runBlocking { sounds.prepareAll(project, stop) }
+        assertEquals("The media after the stop were asked", 2, stop.asks)
     }
 }
