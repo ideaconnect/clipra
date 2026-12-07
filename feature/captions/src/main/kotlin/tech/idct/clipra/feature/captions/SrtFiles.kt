@@ -62,7 +62,12 @@ internal object SrtFiles {
                 }
                 out.toByteArray()
             }
-            if (bytes.size > MAX_BYTES) emptyList() else Srt.read(bytes.toString(Charsets.UTF_8))
+            if (bytes.size > MAX_BYTES) {
+                emptyList()
+            } else {
+                val language = context.resources.configuration.locales[0].language
+                Srt.read(Srt.decode(bytes, Srt.legacyCharset(language)))
+            }
         } catch (_: Exception) {
             emptyList()
         }
