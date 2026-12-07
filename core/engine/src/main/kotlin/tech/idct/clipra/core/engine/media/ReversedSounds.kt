@@ -32,10 +32,15 @@ class ReversedSounds @Inject constructor(
 
     /**
      * Makes the reversed sound of every reversed clip in [project] that has none yet. Call it
-     * off the main thread; the preview picks each one up when it is written.
+     * off the main thread; the preview picks each one up when it is written. [stopped] is asked
+     * before each clip and may block there (an export's stop check, #323, holds a paused export
+     * there); when it says true, the clips left are not made.
      */
-    fun requestAll(project: Project) {
-        for (clip in project.layers.flatMap { it.clips }) prepare(project, clip)
+    fun requestAll(project: Project, stopped: () -> Boolean = { false }) {
+        for (clip in project.layers.flatMap { it.clips }) {
+            if (stopped()) return
+            prepare(project, clip)
+        }
     }
 
     /**

@@ -21,7 +21,9 @@ import androidx.media3.transformer.InAppMp4Muxer
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -96,7 +98,8 @@ class ExportRenderer(
 
     /**
      * Renders [project] to a cache file. [onProgress] gets 0 to 1 on the main thread; closing
-     * [gate] pauses. Cancelling the coroutine cancels the export.
+     * [gate] pauses, the preparation before the render as well (#323). Cancelling the coroutine
+     * cancels the export.
      */
     suspend fun render(
         project: Project,
@@ -105,16 +108,23 @@ class ExportRenderer(
         onProgress: (Float) -> Unit,
     ): Rendered {
         val size = settings.outputSize(project)
-        voices?.let { prepareVoices(it, project) }
-        cutouts?.let { prepareCutouts(it, project) }
+        // The preparation's one stop check (#323): a pause holds each step where a cancel stops
+        // it, and a cancel ends that hold also when nobody opens the gate.
+        val export = currentCoroutineContext()
+        val stopped = gate.stopCheck { !export.isActive }
+        voices?.let { prepareVoices(it, project, stopped) }
+        cutouts?.let { prepareCutouts(it, project, stopped) }
         // The analysis is CPU work, as in its worker.
-        stabilizer?.let { withContext(Dispatchers.Default) { it.prepareAll(project) } }
+        stabilizer?.let { withContext(Dispatchers.Default) { it.prepareAll(project, stopped) } }
         // After the voices: a reversed clip plays its cleaned voice back to front.
-        withContext(Dispatchers.IO) { reversedSounds.requestAll(project) }
+        withContext(Dispatchers.IO) { reversedSounds.requestAll(project, stopped) }
         // Below Android 12 the clips play their media's sound decoded to PCM, as in the preview.
-        withContext(Dispatchers.IO) { decodedSounds.prepareAll(project) }
+        withContext(Dispatchers.IO) { decodedSounds.prepareAll(project, stopped) }
         // After the voices too: a normalized clip is measured on the sound it plays.
-        val timeline = timeline(withContext(Dispatchers.IO) { measured(project) }, settings)
+        val timeline = timeline(
+            withContext(Dispatchers.IO) { measured(project, stopped) },
+            settings,
+        )
         // The clips the timeline was built without, for the Saved screen (#212). The user may
         // have chosen to export without them, or their files went after the check.
         val leftOut = withContext(Dispatchers.IO) {
@@ -296,31 +306,35 @@ class ExportRenderer(
 
     /**
      * Every clip's cleaned voice (#39) and noise reduction (#38), made now where the background
-     * work has not finished.
+     * work has not finished. [stopped] is the export's stop check: a pause holds before each
+     * clip and between the cleanup's batches (#323).
      */
-    private suspend fun prepareVoices(cleaner: VoiceCleaner, project: Project) =
-        withContext(Dispatchers.Default) {
-            for (clip in project.layers.flatMap { it.clips }) {
-                val cleanup = clip.audio.voiceCleanup
-                val noise = clip.audio.noiseReduction
-                if (cleanup == null && noise == null) continue
-                val asset = clip.source?.let { project.asset(it.mediaId) } ?: continue
-                if (!asset.hasAudio && clip.type != ClipType.Audio) continue
-                ensureActive()
-                cleaner.prepare(asset, cleanup, noise) { !isActive }
-            }
-            // The speech of every voice that ducks the others (#40), and of every clip with
-            // sound when one ducks under all speech.
-            val analyzer = SoundAnalyzer(cache, cleaner)
-            for (clip in project.layers.flatMap { it.clips }) {
-                if (clip.audio.ducking == null) continue
-                val asset = clip.source?.let { project.asset(it.mediaId) } ?: continue
-                ensureActive()
-                analyzer.prepareSpeech(asset)
-            }
-            ensureActive()
-            analyzer.requestSpeech(project)
+    private suspend fun prepareVoices(
+        cleaner: VoiceCleaner,
+        project: Project,
+        stopped: () -> Boolean,
+    ) = withContext(Dispatchers.Default) {
+        for (clip in project.layers.flatMap { it.clips }) {
+            val cleanup = clip.audio.voiceCleanup
+            val noise = clip.audio.noiseReduction
+            if (cleanup == null && noise == null) continue
+            val asset = clip.source?.let { project.asset(it.mediaId) } ?: continue
+            if (!asset.hasAudio && clip.type != ClipType.Audio) continue
+            pausePoint(stopped)
+            cleaner.prepare(asset, cleanup, noise, stopped)
         }
+        // The speech of every voice that ducks the others (#40), and of every clip with
+        // sound when one ducks under all speech.
+        val analyzer = SoundAnalyzer(cache, cleaner)
+        for (clip in project.layers.flatMap { it.clips }) {
+            if (clip.audio.ducking == null) continue
+            val asset = clip.source?.let { project.asset(it.mediaId) } ?: continue
+            pausePoint(stopped)
+            analyzer.prepareSpeech(asset)
+        }
+        pausePoint(stopped)
+        analyzer.requestSpeech(project, stopped)
+    }
 
     /**
      * [project] with every normalized clip (#37) measured on what the export plays: its cleaned
@@ -328,15 +342,18 @@ class ExportRenderer(
      * A clip keeps the loudness of its last measurement, which may be of the noisy recording
      * (the cleanup finished after it) or of a stretch it was trimmed from since; normalizing from
      * that misses the target by what the cleanup took away, up to 23 LU on noisy phone footage
-     * (#35). A clip that can't be measured keeps what it has.
+     * (#35). A clip that can't be measured keeps what it has. [stopped] is asked before each
+     * clip: a pause holds there (#323), and after a cancel the clips left keep what they have.
      */
-    private fun measured(project: Project): Project {
+    private fun measured(project: Project, stopped: () -> Boolean): Project {
         val clips = project.layers.flatMap { it.clips }
         if (clips.none { it.audio.loudnessTarget != null }) return project
         val media = ProjectMediaResolver(context, cache, forExport = true, maxImageSide = 0)
         return project.copy(
             layers = project.layers.map { layer ->
-                layer.copy(clips = layer.clips.map { measured(project, it, media) })
+                layer.copy(
+                    clips = layer.clips.map { if (stopped()) it else measured(project, it, media) },
+                )
             },
         )
     }
@@ -361,16 +378,29 @@ class ExportRenderer(
         )
     }
 
-    /** The person masks (#50) of every cut-out clip, made now where the background work hasn't. */
-    private suspend fun prepareCutouts(cutouts: Cutouts, project: Project) =
-        withContext(Dispatchers.Default) {
-            for (clip in project.layers.flatMap { it.clips }) {
-                if (clip.cutout == null || clip.cutout?.key != null) continue
-                val asset = clip.source?.let { project.asset(it.mediaId) } ?: continue
-                ensureActive()
-                cutouts.prepare(asset) { !isActive }
-            }
+    /**
+     * The person masks (#50) of every cut-out clip, made now where the background work hasn't.
+     * [stopped] is the export's stop check: a pause holds before each clip and between the
+     * masks' batches (#323).
+     */
+    private suspend fun prepareCutouts(
+        cutouts: Cutouts,
+        project: Project,
+        stopped: () -> Boolean,
+    ) = withContext(Dispatchers.Default) {
+        for (clip in project.layers.flatMap { it.clips }) {
+            if (clip.cutout == null || clip.cutout?.key != null) continue
+            val asset = clip.source?.let { project.asset(it.mediaId) } ?: continue
+            pausePoint(stopped)
+            cutouts.prepare(asset, stopped)
         }
+    }
+
+    /** Waits while the export is paused (#323), then stops it if it was cancelled. */
+    private fun CoroutineScope.pausePoint(stopped: () -> Boolean) {
+        stopped()
+        ensureActive()
+    }
 
     private companion object {
         const val PROGRESS_INTERVAL_MS = 250L

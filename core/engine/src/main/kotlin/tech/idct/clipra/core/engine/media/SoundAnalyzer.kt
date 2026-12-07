@@ -33,12 +33,15 @@ class SoundAnalyzer @Inject constructor(
     /**
      * Finds the speech of every other clip with sound once a clip of [project] ducks under all
      * speech (TabletAudio board); what is known or being found is skipped, and media that
-     * can't be read stays without. Slow: call it off the main thread.
+     * can't be read stays without. Slow: call it off the main thread. [stopped] is asked before
+     * each clip and may block there (an export's stop check, #323, holds a paused export there);
+     * when it says true, the clips left are not read.
      */
-    fun requestSpeech(project: Project) {
+    fun requestSpeech(project: Project, stopped: () -> Boolean = { false }) {
         val clips = project.layers.flatMap { it.clips }
         if (clips.none { it.audio.duckUnderSpeech != null }) return
         for (clip in clips) {
+            if (stopped()) return
             if (clip.audio.duckUnderSpeech != null) continue
             val asset = clip.source?.let { project.asset(it.mediaId) } ?: continue
             if (!asset.hasAudio && clip.type != ClipType.Audio) continue

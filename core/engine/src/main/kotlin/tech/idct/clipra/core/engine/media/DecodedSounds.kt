@@ -67,11 +67,11 @@ import kotlin.coroutines.resumeWithException
  * The editor queues the copies of a project's media as clips start to play them ([requestAll]),
  * one at a time in the background, and [MediaCache.voiceVersion] changes when one is ready;
  * until then the preview plays the compressed sound. The export makes the copies it lacks first
- * ([prepareAll]), and a cancelled export stops the one it is making (#287). From Android 12
- * Media3 decodes sound asynchronously, off the playback thread, so there no copies are made and
- * both read the originals ([NEEDED]). A copy takes about 11.5 MB a minute of stereo sound at
- * 48 kHz (half that in mono); sound that already is PCM needs none, and media longer than
- * [MAX_US] gets none. Nothing leaves the device.
+ * ([prepareAll]), a cancelled export stops the one it is making (#287), and a paused one holds
+ * it (#323). From Android 12 Media3 decodes sound asynchronously, off the playback thread, so
+ * there no copies are made and both read the originals ([NEEDED]). A copy takes about 11.5 MB a
+ * minute of stereo sound at 48 kHz (half that in mono); sound that already is PCM needs none,
+ * and media longer than [MAX_US] gets none. Nothing leaves the device.
  */
 @Singleton
 @OptIn(UnstableApi::class, ExperimentalApi::class)
@@ -115,13 +115,21 @@ class DecodedSounds @Inject constructor(
      * so the export plays what the preview played. A copy that can't be made leaves the clip
      * reading its original. A cancel of the calling coroutine stops the copy being made (#287).
      * Does nothing from Android 12 on.
+     *
+     * [stopped] is the export's stop check (#323): it is asked before each media, outside the
+     * copy's lock, and at every buffer the decoder gives, and it may block there, which holds the
+     * copy while the export is paused. When it says true, the copy stops as on a cancel.
      */
-    suspend fun prepareAll(project: Project) {
+    suspend fun prepareAll(project: Project, stopped: () -> Boolean = { false }) {
         if (!NEEDED) return
         val export = currentCoroutineContext()
+        val stop = { stopped() || !export.isActive }
         for (asset in soundsOf(project)) {
-            export.ensureActive()
-            prepare(asset) { !export.isActive }
+            if (stop()) {
+                export.ensureActive()
+                return
+            }
+            prepare(asset, stop)
         }
     }
 
