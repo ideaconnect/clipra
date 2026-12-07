@@ -286,9 +286,9 @@ class ExportManager internal constructor(
     /**
      * The render's first progress starts the time-left clock (#319): neither the wait for a
      * cancelled export nor the preparation `render` does first (voices, masks, the
-     * stabilization analysis, sound copies) is render time. A pause before that only closes the
-     * gate; the clock itself starts here, or at the resume when the export is paused when the
-     * first progress comes.
+     * stabilization analysis, sound copies) is render time. A pause before that closes the gate,
+     * which holds the preparation (#323), and leaves the clock alone; the clock itself starts
+     * here, or at the resume when the export is paused when the first progress comes.
      */
     private fun onProgress(progress: Float) {
         if (!clockStarted) {

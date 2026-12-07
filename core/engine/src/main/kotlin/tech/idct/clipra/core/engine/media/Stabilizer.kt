@@ -108,17 +108,25 @@ class Stabilizer @Inject constructor(
      * lands. A media the background job is analysing is waited for. A media that can't be read
      * leaves its clips unsteadied; it is tried once, however many clips play it. A cancel of the
      * calling coroutine stops the analysis at its next batch of frames.
+     *
+     * [stopped] is the export's stop check (#323): it is asked before each media, outside the
+     * media's lock, and at every batch of frames, and it may block there, which holds the
+     * analysis while the export is paused. When it says true, the analysis stops as on a cancel.
      */
-    suspend fun prepareAll(project: Project) {
+    suspend fun prepareAll(project: Project, stopped: () -> Boolean = { false }) {
         val export = currentCoroutineContext()
+        val stop = { stopped() || !export.isActive }
         val assets = project.layers.flatMap { it.clips }
             // The clips `CameraMotion.over` steadies.
             .filter { it.stabilize != null && it.type == ClipType.Video }
             .mapNotNull { clip -> clip.source?.let { project.asset(it.mediaId) } }
             .distinctBy { it.id }
         for (asset in assets) {
-            export.ensureActive()
-            prepare(asset) { !export.isActive }
+            if (stop()) {
+                export.ensureActive()
+                return
+            }
+            prepare(asset, stop)
         }
     }
 
