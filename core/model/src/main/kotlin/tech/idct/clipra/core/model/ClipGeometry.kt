@@ -1,5 +1,6 @@
 package tech.idct.clipra.core.model
 
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -98,6 +99,60 @@ object ClipGeometry {
             v in transform.cropTop..(1 - transform.cropBottom)
     }
 
+    /**
+     * Where the Blur background (#334) draws a clip's picture on a [target]-sized texture: the
+     * clip's own [corners] (as [corners] gives them, in frame pixels) moved to the target's middle
+     * and scaled about it as little as covers the target, so the fill keeps the clip's turn and
+     * flips. The result is in the same order, in the target's pixels (y down). Null when the
+     * corners span nothing.
+     */
+    fun fillCorners(corners: List<Point>, target: Size): List<Point>? {
+        val (topLeft, topRight, bottomLeft) = corners
+        // The picture's sides: along its top, left to right, and down its left.
+        val acrossX = topRight.x - topLeft.x
+        val acrossY = topRight.y - topLeft.y
+        val downX = bottomLeft.x - topLeft.x
+        val downY = bottomLeft.y - topLeft.y
+        val det = acrossX * downY - acrossY * downX
+        if (abs(det) < FLOAT_EPSILON) return null
+        val width = target.width.toFloat()
+        val height = target.height.toFloat()
+        // Each corner of the target from its middle, in sides of the picture: the farthest sets
+        // the scale (the opposite corners reach as far).
+        val scale = listOf(-0.5f to -0.5f, 0.5f to -0.5f).maxOf { (cornerX, cornerY) ->
+            val x = cornerX * width
+            val y = cornerY * height
+            val a = (x * downY - y * downX) / det
+            val b = (acrossX * y - acrossY * x) / det
+            2 * maxOf(abs(a), abs(b))
+        }
+
+        fun at(a: Float, b: Float) = Point(
+            width / 2 + scale * (a * acrossX + b * downX),
+            height / 2 + scale * (a * acrossY + b * downY),
+        )
+        return listOf(at(-0.5f, -0.5f), at(0.5f, -0.5f), at(-0.5f, 0.5f), at(0.5f, 0.5f))
+    }
+
+    /**
+     * Whether a picture placed at [corners] (frame pixels, as [corners] gives them) covers its
+     * region upright: the [frame], or its mosaic [cell]. Turned by a quarter it may cover it, but
+     * counts as not. Half a pixel of slack either way.
+     */
+    fun covers(corners: List<Point>, cell: CellRect?, frame: Size): Boolean {
+        val (topLeft, topRight, bottomLeft, bottomRight) = corners
+        val level = abs(topLeft.y - topRight.y) < SLACK && abs(bottomLeft.y - bottomRight.y) < SLACK
+        val plumb = abs(topLeft.x - bottomLeft.x) < SLACK && abs(topRight.x - bottomRight.x) < SLACK
+        if (!level || !plumb) return false
+        val region = cell ?: CellRect(0f, 0f, 1f, 1f)
+        val width = frame.width.toFloat()
+        val height = frame.height.toFloat()
+        return minOf(topLeft.x, topRight.x) <= region.left * width + SLACK &&
+            maxOf(topLeft.x, topRight.x) >= (region.left + region.width) * width - SLACK &&
+            minOf(topLeft.y, bottomLeft.y) <= region.top * height + SLACK &&
+            maxOf(topLeft.y, bottomLeft.y) >= (region.top + region.height) * height - SLACK
+    }
+
     /** The angle of [point] around [centre], in degrees clockwise from the x axis. */
     fun angle(centre: Point, point: Point): Float =
         Math.toDegrees(atan2(point.y - centre.y, point.x - centre.x).toDouble()).toFloat()
@@ -112,4 +167,10 @@ object ClipGeometry {
             transform.scale
         return sourceWidth * scale to sourceHeight * scale
     }
+
+    /** How far off a picture's edge may be and still cover its region, in pixels. */
+    private const val SLACK = 0.5f
+
+    /** The smallest area [fillCorners] takes for a picture (Rust's `f32::EPSILON`). */
+    private const val FLOAT_EPSILON = 1.1920929e-7f
 }

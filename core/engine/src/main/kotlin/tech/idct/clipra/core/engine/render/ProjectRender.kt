@@ -100,6 +100,7 @@ object ProjectRender {
             // At least one frame, so an empty project still renders its background.
             durationUs = maxOf(project.durationUs, 1_000_000L / frameRate),
             background = backgroundColor(project.format.background),
+            blurredFill = project.format.background == Background.Blur,
             layers = project.layers.map { layer ->
                 val clips = layer.clips.flatMap { clip ->
                     val rendered = if (clip.type == ClipType.Caption) {
@@ -401,6 +402,8 @@ object ProjectRender {
             reversedSoundPath = reversed,
             reversedVideoPath = reversedVideo,
             decodedSoundPath = sound,
+            // Videos and photos fill the Blur background (#334); a text card is a picture too.
+            fills = clip.type == ClipType.Video || clip.type == ClipType.Photo,
         )
     }
 
@@ -435,7 +438,11 @@ object ProjectRender {
     /** Text renders up to twice the frame's size when scaled up. */
     private const val MAX_TEXT_FACTOR = 2f
 
-    /** ARGB of the project background. Blur falls back to black until it is built. */
+    /**
+     * ARGB of the project background. Blur clears to black, and the compositor then fills the
+     * frame and each mosaic cell with their lowest video or photo, blurred
+     * ([RenderTimeline.blurredFill], #334); where there is none, black shows.
+     */
     fun backgroundColor(background: Background): Int = when (background) {
         Background.Black, Background.Blur -> 0xFF000000.toInt()
         Background.White -> 0xFFFFFFFF.toInt()

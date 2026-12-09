@@ -54,4 +54,15 @@ class FormatTest {
         assertEquals("2K", Resolution.QHD.label)
         assertEquals("4K", Resolution.UHD.label)
     }
+
+    /** #334: on Blur new videos and photos show whole, so its fill shows around them. */
+    @Test
+    fun mediaIsPlacedWholeOnBlurAndCoversTheFrameOnAColour() {
+        assertEquals(Fit.Fit, Background.Blur.fitFor(MediaKind.Video))
+        assertEquals(Fit.Fit, Background.Blur.fitFor(MediaKind.Photo))
+        for (colour in listOf(Background.Black, Background.White, Background.Yellow)) {
+            assertEquals("$colour video", Fit.Fill, colour.fitFor(MediaKind.Video))
+            assertEquals("$colour photo", Fit.Fill, colour.fitFor(MediaKind.Photo))
+        }
+    }
 }

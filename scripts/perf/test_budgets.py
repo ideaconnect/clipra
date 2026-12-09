@@ -113,8 +113,9 @@ def test_slow_frames_need_the_per_frame_times():
 
 
 # BudgetTest's lines as logcat shows them: the three layers' preview and export, the reversed
-# layer's export and picture in picture (#229) and the person cutout (#49). The reversed export
-# comes first, so the three layers' export would be read from it if its line matched.
+# layer's export and picture in picture (#229), the person cutout (#49) and the Blur background
+# (#334). The reversed export comes first, so the three layers' export would be read from it if
+# its line matched.
 def logcat(lines):
     return '\n'.join(f'11-08 20:31:07.512  9417  9433 I Budget  : {line}' for line in lines)
 
@@ -147,6 +148,12 @@ BUDGET_LOG = logcat([
     'cutout with the background blurred, run 1 of 3: 27.6 fps (1.00x real time); '
     '27.8 canvases drawn a second, a draw 10.4 ms on average, 12.9 ms P90',
     'cutout with the background blurred, lowest of 3 runs: 26.9 fps (0.98x real time)',
+    'blurred fill on Black, run 1 of 3: 29.8 fps (1.00x real time); '
+    '29.9 canvases drawn a second, a draw 3.1 ms on average, 3.9 ms P90',
+    'blurred fill on Black, lowest of 3 runs: 29.8 fps (1.00x real time)',
+    'blurred fill on Blur, run 1 of 3: 27.4 fps (0.99x real time); '
+    '27.6 canvases drawn a second, a draw 4.2 ms on average, 5.0 ms P90',
+    'blurred fill on Blur, lowest of 3 runs: 27.4 fps (0.99x real time)',
 ])
 
 PREVIEW_TARGET = 'at least 27 fps, 0.95x real time'
@@ -243,6 +250,45 @@ def test_only_the_three_layers_lines_count_for_the_preview_and_export_budgets():
 
     assert numbers['preview'] == (27.9, 0.97, [29.1, 27.9, 28.6])
     assert numbers['export'] == (61.2, 0.69)
+
+
+BLUR = 'Blur background, 1080p clip placed whole in 9:16 (#334)'
+
+
+def test_the_blur_background_is_read_from_its_own_lines():
+    assert budgets.engine_numbers(BUDGET_LOG)['blur'] == {
+        'on Black': (29.8, 1.0, 3),
+        'on Blur': (27.4, 0.99, 3),
+    }
+
+
+def test_its_row_is_judged_on_blur_with_black_beside_it():
+    assert budgets.blur_background_row(budgets.engine_numbers(BUDGET_LOG)) == (
+        BLUR, PREVIEW_TARGET, '27.4 fps, 0.99x (lowest of 3 runs); on Black 29.8 fps', 'holds')
+
+
+@pytest.mark.parametrize('fps, pace, result', [
+    (27.0, 0.95, 'holds'),
+    (26.9, 1.00, 'MISSED'),
+    (29.0, 0.94, 'MISSED'),
+])
+def test_the_blur_background_needs_27_fps_and_095x_real_time(fps, pace, result):
+    logs = logcat([
+        'blurred fill on Black, lowest of 3 runs: 30.0 fps (1.00x real time)',
+        f'blurred fill on Blur, lowest of 3 runs: {fps} fps ({pace:.2f}x real time)',
+    ])
+
+    assert budgets.blur_background_row(budgets.engine_numbers(logs))[3] == result
+
+
+def test_without_its_line_on_blur_it_is_not_measured():
+    # The Black runs alone, as a run that stopped before Blur leaves them.
+    logs = logcat(['blurred fill on Black, lowest of 3 runs: 29.8 fps (1.00x real time)'])
+
+    assert budgets.blur_background_row(budgets.engine_numbers(logs)) == (
+        BLUR, PREVIEW_TARGET, None, 'not measured')
+    assert budgets.blur_background_row(budgets.engine_numbers('')) == (
+        BLUR, PREVIEW_TARGET, None, 'not measured')
 
 
 # A Galaxy S9 on Android 10 and an Android 10 emulator, as device_row() describes them.

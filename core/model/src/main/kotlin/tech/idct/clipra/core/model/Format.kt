@@ -75,7 +75,10 @@ enum class FrameRate(val fps: Int) {
     Fps60(60),
 }
 
-/** Fills empty space and is the default colour of text cards. Blur blurs the clip below. */
+/**
+ * Fills empty space and is the default colour of text cards. Blur fills it with the lowest video
+ * or photo on screen, scaled to cover the frame (or its mosaic cell) and blurred (#334).
+ */
 @Serializable
 enum class Background {
     Black,
@@ -83,6 +86,13 @@ enum class Background {
     Yellow,
     Blur,
     ;
+
+    /**
+     * How a video or photo added to a project on this background is placed (#334): whole (Fit)
+     * on Blur, so the blurred fill shows around it; covering the frame (Fill) on a colour.
+     */
+    fun fitFor(kind: MediaKind): Fit =
+        if (this == Blur && kind != MediaKind.Audio) Fit.Fit else Fit.Fill
 
     /** The card colour a new text card takes on this background (#335); black on Blur. */
     val color: Long
