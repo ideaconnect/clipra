@@ -14,6 +14,9 @@
     <string name="export_quality_smaller">Mniejszy</string>
     <string name="export_quality_recommended">Zalecana</string>
     <string name="export_quality_high">Wysoka</string>
+    <string name="export_custom_bitrate">Własna przepływność</string>
+    <string name="export_bitrate">Przepływność</string>
+    <string name="export_mbps">Mb/s</string>
     <string name="export_captions">Napisy</string>
     <string name="export_captions_burn">Wtopione</string>
     <string name="export_captions_srt">Osobny .srt</string>

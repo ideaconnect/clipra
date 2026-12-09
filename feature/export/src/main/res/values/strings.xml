@@ -14,6 +14,9 @@
     <string name="export_quality_smaller">Smaller</string>
     <string name="export_quality_recommended">Recommended</string>
     <string name="export_quality_high">High</string>
+    <string name="export_custom_bitrate">Custom bitrate</string>
+    <string name="export_bitrate">Bitrate</string>
+    <string name="export_mbps">Mbps</string>
     <string name="export_captions">Captions</string>
     <string name="export_captions_burn">Burn in</string>
     <string name="export_captions_srt">Separate .srt</string>

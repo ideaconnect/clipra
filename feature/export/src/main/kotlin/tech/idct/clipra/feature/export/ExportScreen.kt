@@ -116,7 +116,10 @@ fun ExportScreen(
     }
 }
 
-/** Resolution, frame rate, codec, quality and captions; phone and tablet show them alike. */
+/**
+ * Resolution, frame rate, codec, quality (or a custom bitrate) and captions; phone and tablet
+ * show them alike.
+ */
 @Composable
 internal fun ExportOptions(
     project: Project,
@@ -168,12 +171,16 @@ internal fun ExportOptions(
         }
     }
     Section(stringResource(R.string.export_quality)) {
+        // A custom bitrate (#333) selects no preset; the one under it comes back with it off.
         SegmentedControl(
             segments = ExportQuality.entries.map { Segment(stringResource(it.labelRes())) },
-            selectedIndex = settings.quality.ordinal,
-            onSelect = { onChange(settings.copy(quality = ExportQuality.entries[it])) },
+            selectedIndex = if (settings.customMbps != null) -1 else settings.quality.ordinal,
+            onSelect = {
+                onChange(settings.copy(quality = ExportQuality.entries[it], customMbps = null))
+            },
             modifier = Modifier.fillMaxWidth(),
         )
+        CustomBitrate(settings, onChange)
     }
     Section(stringResource(R.string.export_captions)) {
         SegmentedControl(
