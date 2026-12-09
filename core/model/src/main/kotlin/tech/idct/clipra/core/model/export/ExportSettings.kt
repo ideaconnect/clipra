@@ -56,6 +56,13 @@ data class ExportSettings(
     val frameRate: FrameRate = FrameRate.Fps30,
     val codec: VideoCodec = VideoCodec.H264,
     val quality: ExportQuality = ExportQuality.Recommended,
+    /**
+     * A custom video bitrate in Mbps (#333), used in place of [quality]'s, which stays the preset
+     * under it. Null for a preset, and then not written. The desktop saves it under the same name.
+     * The stored number is kept as it is; [videoMbps] holds it within [CUSTOM_MBPS_MIN] to
+     * [CUSTOM_MBPS_MAX].
+     */
+    val customMbps: Double? = null,
     val captions: CaptionMode = CaptionMode.BurnIn,
     /** What else to save next to the video (#59). */
     val extras: Set<ExportExtra> = emptySet(),
@@ -86,11 +93,14 @@ data class ExportSettings(
         if (!project.hasSound) remove(ExportExtra.Audio)
     }
 
+    /** The video bitrate: the [customMbps] one, held within its range, or the [presetMbps]. */
+    val videoMbps: Double get() = customMbps?.let { custom(it) } ?: presetMbps
+
     /**
-     * The video bitrate: the H.264 base for the resolution at 30 fps (720p 7.5, 1080p 12,
-     * 1440p 24, 2160p 45 Mbps), ×1.5 above 30 fps, times the quality and codec factors.
+     * The bitrate of the [quality] preset: the H.264 base for the resolution at 30 fps (720p 7.5,
+     * 1080p 12, 1440p 24, 2160p 45 Mbps), ×1.5 above 30 fps, times the quality and codec factors.
      */
-    val videoMbps: Double
+    val presetMbps: Double
         get() {
             val base = when (resolution) {
                 Resolution.HD -> 7.5
@@ -110,6 +120,17 @@ data class ExportSettings(
 
     companion object {
         const val AUDIO_MB = 1.3
+
+        /** The bitrates a custom bitrate takes, in Mbps. */
+        const val CUSTOM_MBPS_MIN = 0.5
+        const val CUSTOM_MBPS_MAX = 200.0
+
+        /** A custom bitrate within [CUSTOM_MBPS_MIN] to [CUSTOM_MBPS_MAX]; NaN gives the least. */
+        fun custom(mbps: Double): Double = if (mbps.isNaN()) {
+            CUSTOM_MBPS_MIN
+        } else {
+            mbps.coerceIn(CUSTOM_MBPS_MIN, CUSTOM_MBPS_MAX)
+        }
 
         /** Starts from the project's own resolution and frame rate. */
         fun forProject(format: Format) =

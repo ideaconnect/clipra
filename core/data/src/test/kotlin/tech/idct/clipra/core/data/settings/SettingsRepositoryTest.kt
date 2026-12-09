@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -57,6 +58,22 @@ class SettingsRepositoryTest {
             ),
             settings.exportDefaults.first(),
         )
+    }
+
+    /** A custom bitrate does not follow the project's format, so it is no default (#333). */
+    @Test
+    fun exportDefaultsKeepNoCustomBitrate() = runTest {
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            File(folder.root, "settings.preferences_pb")
+        }
+        val settings = SettingsRepository(dataStore)
+
+        settings.setExportDefaults(
+            ExportSettings(quality = ExportQuality.High, customMbps = 30.0),
+        )
+        val defaults = settings.exportDefaults.first()
+        assertNull(defaults.customMbps)
+        assertEquals(ExportQuality.High, defaults.quality)
     }
 
     @Test

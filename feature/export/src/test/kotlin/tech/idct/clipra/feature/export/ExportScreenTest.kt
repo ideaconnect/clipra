@@ -10,6 +10,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -17,7 +19,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RoborazziOptions
@@ -35,11 +39,14 @@ import tech.idct.clipra.core.model.CaptionSpec
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Format
+import tech.idct.clipra.core.model.FrameRate
 import tech.idct.clipra.core.model.Layer
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.Resolution
 import tech.idct.clipra.core.model.Word
 import tech.idct.clipra.core.model.export.CaptionMode
 import tech.idct.clipra.core.model.export.ExportExtra
+import tech.idct.clipra.core.model.export.ExportQuality
 import tech.idct.clipra.core.model.export.ExportSettings
 import tech.idct.clipra.core.model.export.VideoCodec
 import java.util.Locale
@@ -245,6 +252,250 @@ class ExportScreenTest {
         compose.onNodeWithTag("extra:Captions").performScrollTo().assertIsNotSelected()
         settings = settings.copy(captions = CaptionMode.Srt)
         compose.onNodeWithTag("extra:Captions").assertIsSelected().assertIsNotEnabled()
+    }
+
+    /**
+     * Export whose settings change as the view model applies them; [changes] lists each, and
+     * [exports] the settings each Export to Gallery tap starts with.
+     */
+    private fun exportWith(
+        start: ExportSettings,
+        changes: MutableList<ExportSettings>,
+        exports: MutableList<ExportSettings> = mutableListOf(),
+    ): (ExportSettings) -> Unit {
+        var settings by mutableStateOf(start)
+        compose.setContent {
+            ClipraTheme {
+                ExportScreen(
+                    project = project,
+                    settings = settings,
+                    support = EncoderSupport(),
+                    onChange = {
+                        changes += it
+                        settings = it
+                    },
+                    onExport = { exports += settings },
+                    onBack = {},
+                )
+            }
+        }
+        return { settings = it }
+    }
+
+    /** Custom bitrate (#333) starts from the number on the rate line, to one decimal. */
+    @Test
+    fun customBitrateStartsFromTheRateLine() {
+        Locale.setDefault(Locale.US)
+        val changes = mutableListOf<ExportSettings>()
+        val show = exportWith(
+            ExportSettings(
+                resolution = Resolution.HD,
+                codec = VideoCodec.AV1,
+                quality = ExportQuality.Smaller,
+            ),
+            changes,
+        )
+        // 7.5 × 0.6 × 0.5 = 2.25, shown as 2.3.
+        compose.onNodeWithText("2.3 Mbps · AV1").assertExists()
+        compose.onNodeWithTag("custom-mbps").assertDoesNotExist()
+        compose.onNodeWithTag("custom-bitrate").performScrollTo().assertIsOff().performClick()
+        assertEquals(2.3, changes.last().customMbps)
+        assertEquals(ExportQuality.Smaller, changes.last().quality)
+        compose.onNodeWithTag("custom-bitrate").assertIsOn()
+        compose.onNodeWithTag("custom-mbps").assertTextEquals("2.3")
+        compose.onNodeWithText("Smaller").assertIsNotSelected()
+
+        // 7.5 × 1.5 (60 fps) × 0.6 × 0.6 = 4.05, shown as 4.1.
+        show(
+            ExportSettings(
+                resolution = Resolution.HD,
+                frameRate = FrameRate.Fps60,
+                codec = VideoCodec.HEVC,
+                quality = ExportQuality.Smaller,
+            ),
+        )
+        compose.onNodeWithText("4.1 Mbps · HEVC").assertExists()
+        compose.onNodeWithTag("custom-bitrate").performScrollTo().performClick()
+        assertEquals(4.1, changes.last().customMbps)
+        compose.onNodeWithTag("custom-mbps").assertTextEquals("4.1")
+        compose.onNodeWithText("4.1 Mbps · HEVC").assertExists()
+    }
+
+    /**
+     * A typed bitrate is applied as it is typed, with a comma or a dot, and held within 0.5 to
+     * 200 Mbps; the typed text stays until Done.
+     */
+    @Test
+    fun aTypedBitrateIsAppliedAsItIsTyped() {
+        Locale.setDefault(Locale.US)
+        val changes = mutableListOf<ExportSettings>()
+        exportWith(ExportSettings(customMbps = 12.0), changes)
+        val field = compose.onNodeWithTag("custom-mbps").performScrollTo()
+        field.performTextReplacement("35,5")
+        assertEquals(35.5, changes.last().customMbps)
+        compose.onNodeWithText("35.5 Mbps · H.264").assertExists()
+        field.assertTextEquals("35,5")
+        field.performImeAction()
+        field.assertTextEquals("35.5")
+
+        field.performTextReplacement("1000")
+        assertEquals(200.0, changes.last().customMbps)
+        field.assertTextEquals("1000")
+        field.performImeAction()
+        field.assertTextEquals("200.0")
+        compose.onNodeWithText("200.0 Mbps · H.264").assertExists()
+    }
+
+    @Test
+    fun aTextThatIsNotANumberChangesNothing() {
+        Locale.setDefault(Locale.US)
+        val changes = mutableListOf<ExportSettings>()
+        exportWith(ExportSettings(customMbps = 12.0), changes)
+        val field = compose.onNodeWithTag("custom-mbps").performScrollTo()
+        listOf("NaN", "fast", "Infinity", "").forEach { typed ->
+            field.performTextReplacement(typed)
+            field.performImeAction()
+            assertEquals(typed, emptyList<ExportSettings>(), changes)
+            field.assertTextEquals("12.0")
+        }
+    }
+
+    /** A stored bitrate is kept until it is typed again, and shown held within its range. */
+    @Test
+    fun aStoredBitrateOutOfRangeShowsHeld() {
+        Locale.setDefault(Locale.US)
+        val changes = mutableListOf<ExportSettings>()
+        exportWith(ExportSettings(customMbps = 1000.0), changes)
+        compose.onNodeWithTag("custom-mbps").assertTextEquals("200.0")
+        compose.onNodeWithText("200.0 Mbps · H.264").assertExists()
+        compose.onNodeWithTag("custom-mbps").performScrollTo().performClick().performImeAction()
+        assertEquals(emptyList<ExportSettings>(), changes)
+    }
+
+    /** A preset, or the switch turned off, ends the custom bitrate. */
+    @Test
+    fun aPresetEndsTheCustomBitrate() {
+        Locale.setDefault(Locale.US)
+        val changes = mutableListOf<ExportSettings>()
+        val show = exportWith(ExportSettings(customMbps = 30.0), changes)
+        compose.onNodeWithTag("custom-bitrate").assertIsOn()
+        compose.onNodeWithText("Recommended").assertIsNotSelected()
+        compose.onNodeWithText("High").performScrollTo().performClick()
+        assertEquals(null, changes.last().customMbps)
+        assertEquals(ExportQuality.High, changes.last().quality)
+        compose.onNodeWithText("High").assertIsSelected()
+        compose.onNodeWithTag("custom-bitrate").assertIsOff()
+        compose.onNodeWithTag("custom-mbps").assertDoesNotExist()
+
+        // Off, the preset under it is back.
+        show(ExportSettings(quality = ExportQuality.Smaller, customMbps = 30.0))
+        compose.onNodeWithTag("custom-bitrate").performScrollTo().performClick()
+        assertEquals(ExportSettings(quality = ExportQuality.Smaller), changes.last())
+        compose.onNodeWithText("Smaller").assertIsSelected()
+    }
+
+    /** Typed without Done, a bitrate is already applied, so a preset tap still ends it. */
+    @Test
+    fun aPresetTappedAfterTypingEndsTheCustomBitrate() {
+        Locale.setDefault(Locale.US)
+        val changes = mutableListOf<ExportSettings>()
+        exportWith(ExportSettings(customMbps = 12.0), changes)
+        compose.onNodeWithTag("custom-mbps").performScrollTo().performTextReplacement("50")
+        compose.onNodeWithText("High").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(ExportSettings(quality = ExportQuality.High), changes.last())
+        compose.onNodeWithText("High").assertIsSelected()
+        compose.onNodeWithTag("custom-bitrate").assertIsOff()
+        compose.onNodeWithTag("custom-mbps").assertDoesNotExist()
+    }
+
+    /** Typed without Done, a bitrate does not turn the switch on again once it is off. */
+    @Test
+    fun theSwitchTurnedOffAfterTypingEndsTheCustomBitrate() {
+        Locale.setDefault(Locale.US)
+        val changes = mutableListOf<ExportSettings>()
+        exportWith(ExportSettings(customMbps = 12.0), changes)
+        compose.onNodeWithTag("custom-mbps").performScrollTo().performTextReplacement("50")
+        compose.onNodeWithTag("custom-bitrate").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(ExportSettings(), changes.last())
+        compose.onNodeWithTag("custom-bitrate").assertIsOff()
+        compose.onNodeWithTag("custom-mbps").assertDoesNotExist()
+    }
+
+    /** Export to Gallery right after typing, without Done, exports the typed bitrate, held. */
+    @Test
+    fun exportAfterTypingTakesTheTypedBitrate() {
+        Locale.setDefault(Locale.US)
+        val changes = mutableListOf<ExportSettings>()
+        val exports = mutableListOf<ExportSettings>()
+        exportWith(ExportSettings(customMbps = 12.0), changes, exports)
+        val field = compose.onNodeWithTag("custom-mbps").performScrollTo()
+        field.performTextReplacement("50")
+        compose.onNodeWithTag("export-to-gallery").performClick()
+        assertEquals(50.0, exports.last().customMbps)
+
+        field.performTextReplacement("0,1")
+        compose.onNodeWithTag("export-to-gallery").performClick()
+        assertEquals(0.5, exports.last().customMbps)
+        assertEquals(2, exports.size)
+    }
+
+    /** The design state with a custom bitrate: everything fits (#333). */
+    @Test
+    fun customBitrate() {
+        Locale.setDefault(Locale.US)
+        compose.setContent {
+            ClipraTheme {
+                ExportScreen(
+                    project = project,
+                    settings = designSettings.copy(customMbps = 14.4),
+                    support = EncoderSupport(codecs = setOf(VideoCodec.H264, VideoCodec.HEVC)),
+                    onChange = {},
+                    onExport = {},
+                    onBack = {},
+                    ads = ExportAdsLine(proPrice = "10,00 zł", onPro = {}),
+                    preview = ExportPreview(cover = cover),
+                )
+            }
+        }
+        compose.onNodeWithTag("custom-mbps").assertTextEquals("14.4")
+        compose.assertNoTextCut()
+        compose.onRoot().captureRoboImage(
+            roborazziOptions = RoborazziOptions(
+                compareOptions = RoborazziOptions.CompareOptions(changeThreshold = 0.001f),
+            ),
+        )
+    }
+
+    /** A project saved with a custom bitrate opens with it, in the Polish number format. */
+    @Test
+    @Config(qualifiers = "pl-w390dp-h844dp-xhdpi")
+    fun customBitrateInPolish() {
+        Locale.setDefault(Locale.forLanguageTag("pl-PL"))
+        compose.setContent {
+            ClipraTheme {
+                ExportScreen(
+                    project = project,
+                    settings = designSettings.copy(customMbps = 14.4),
+                    support = EncoderSupport(codecs = setOf(VideoCodec.H264, VideoCodec.HEVC)),
+                    onChange = {},
+                    onExport = {},
+                    onBack = {},
+                    ads = ExportAdsLine(proPrice = "10,00 zł", onPro = {}),
+                    preview = ExportPreview(cover = cover),
+                )
+            }
+        }
+        compose.onNodeWithTag("custom-bitrate").assertIsOn()
+        compose.onNodeWithTag("custom-mbps").assertTextEquals("14,4")
+        compose.onNodeWithText("14,4 Mb/s · H.264").assertExists()
+        compose.assertNoTextCut()
+        compose.onRoot().captureRoboImage(
+            roborazziOptions = RoborazziOptions(
+                compareOptions = RoborazziOptions.CompareOptions(changeThreshold = 0.001f),
+            ),
+        )
     }
 
     /**
