@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -20,6 +21,7 @@ import tech.idct.clipra.core.data.project.ProjectSession
 import tech.idct.clipra.core.data.settings.TextTemplateRepository
 import tech.idct.clipra.core.engine.media.MediaCache
 import tech.idct.clipra.core.model.Animation
+import tech.idct.clipra.core.model.Background
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Keyframed
@@ -64,9 +66,14 @@ class TextViewModel @Inject constructor(
 
     val state: StateFlow<TextUiState> = mutableState.asStateFlow()
 
-    /** The built-in templates (#34), then the ones the user saved, newest first. */
-    val templates: StateFlow<List<TextTemplate>> = templateStore.saved
-        .map { TextTemplates.builtIn + it }
+    /**
+     * The built-ins (#34), in the project's background colour (#335), then the ones the user
+     * saved, newest first.
+     */
+    val templates: StateFlow<List<TextTemplate>> = combine(
+        templateStore.saved,
+        state.map { it.project?.format?.background ?: Background.Black }.distinctUntilChanged(),
+    ) { saved, background -> TextTemplates.builtInOn(background) + saved }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), TextTemplates.builtIn)
 
     init {

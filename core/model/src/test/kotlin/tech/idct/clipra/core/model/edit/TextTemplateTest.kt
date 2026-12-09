@@ -5,6 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tech.idct.clipra.core.model.Background
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Keyframe
@@ -146,5 +147,22 @@ class TextTemplateTest {
             listOf("card"),
             TextTemplates.builtIn.filter { it.spec.background != null }.map { it.id },
         )
+    }
+
+    @Test
+    fun theCardOnABackgroundReplacesTheClipsColoursButNotItsWordsOrShape() {
+        // The Text card template on White (#335): a black card with words becomes a white card.
+        val whiteCard = TextTemplates.builtInOn(Background.White).single { it.id == "card" }
+        val recard = ApplyTextTemplate("card", whiteCard).apply(project).clip("card")
+        assertEquals("Lisbon", recard.text?.text)
+        assertEquals(TextColors.WHITE, recard.text?.background)
+        assertEquals(TextColors.BLACK, recard.text?.color)
+        assertEquals(ClipType.TextCard, recard.type)
+        // Words over a video take the words colour and still get no card.
+        val rewords = ApplyTextTemplate("words", whiteCard).apply(project).clip("words")
+        assertEquals("Day two", rewords.text?.text)
+        assertNull(rewords.text?.background)
+        assertEquals(TextColors.BLACK, rewords.text?.color)
+        assertEquals(ClipType.Text, rewords.type)
     }
 }

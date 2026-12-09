@@ -10,16 +10,35 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import tech.idct.clipra.core.data.project.ProjectRepository
 import tech.idct.clipra.core.engine.encoder.VideoEncoders
+import tech.idct.clipra.core.model.Background
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Format
 import tech.idct.clipra.core.model.Layout
 import tech.idct.clipra.core.model.Resolution
-import tech.idct.clipra.core.model.TextColors
 import tech.idct.clipra.core.model.TextFonts
 import tech.idct.clipra.core.model.TextSpec
 import tech.idct.clipra.core.model.edit.randomId
 import javax.inject.Inject
+
+/** Home's Text card quick action lasts three seconds, as the editor's own new text (#335). */
+private const val CARD_US = 3_000_000L
+
+/** Home's Text card quick action (#335): a card in [background]'s colour, saying [title]. */
+internal fun textCard(title: String, background: Background, id: String = randomId()): Clip = Clip(
+    id = id,
+    type = ClipType.TextCard,
+    startUs = 0,
+    durationUs = CARD_US,
+    text = TextSpec(
+        text = title,
+        font = TextFonts.BRICOLAGE,
+        weight = 800,
+        size = 0.08f,
+        color = background.wordsColor,
+        background = background.color,
+    ),
+)
 
 @HiltViewModel
 class NewProjectViewModel @Inject constructor(
@@ -54,7 +73,7 @@ class NewProjectViewModel @Inject constructor(
 
     /**
      * Creates the project and hands its id to [onCreated] to open the editor; from "Text card",
-     * it starts with a black card saying [title], whose clip id comes along.
+     * it starts with a card in the project's colour saying [title], whose clip id comes along.
      */
     fun create(
         name: String,
@@ -79,20 +98,7 @@ class NewProjectViewModel @Inject constructor(
     ): Pair<String, String?> {
         val project = projects.create(name, mutableFormat.value)
         if (!withTextCard) return project.id to null
-        val card = Clip(
-            id = randomId(),
-            type = ClipType.TextCard,
-            startUs = 0,
-            durationUs = CARD_US,
-            text = TextSpec(
-                text = title,
-                font = TextFonts.BRICOLAGE,
-                weight = 800,
-                size = 0.08f,
-                color = TextColors.WHITE,
-                background = TextColors.BLACK,
-            ),
-        )
+        val card = textCard(title, project.format.background)
         val main = project.layers.first()
         projects.save(
             project.copy(
@@ -100,9 +106,5 @@ class NewProjectViewModel @Inject constructor(
             ),
         )
         return project.id to card.id
-    }
-
-    private companion object {
-        const val CARD_US = 3_000_000L
     }
 }
