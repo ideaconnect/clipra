@@ -47,6 +47,8 @@
     <!-- Text animations (#33) -->
     <string name="text_animation_in">Animation in</string>
     <string name="text_animation_out">Animation out</string>
+    <string name="text_animation_length">Length</string>
+    <string name="text_animation_seconds">%1$s s</string>
     <string name="text_animation_none">None</string>
     <string name="text_animation_typewriter">Typewriter</string>
     <string name="text_animation_fade_up">Fade up</string>

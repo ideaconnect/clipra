@@ -1,6 +1,7 @@
 package tech.idct.clipra.feature.editor.animate
 
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -82,6 +83,43 @@ class AnimateScreenTest {
         assertEquals(Animation(enter = "zoom_in", exit = "fade", loop = "ken_burns"), picked.last())
         compose.onNodeWithTag("animate-in:none").performClick()
         assertEquals(Animation(loop = "ken_burns"), picked.last())
+    }
+
+    /** In and Out each take a picked Length (#332), as the desktop's typed one. */
+    @Test
+    fun inAndOutTakeAPickedLength() {
+        show(sunset)
+        compose.onNodeWithTag("animate-in-length").assertTextContains("0.6 s")
+        compose.onNodeWithTag("animate-out-length").assertDoesNotExist()
+        compose.onNodeWithTag("animate-in-length").performClick()
+        // Going one way, In has the whole 9.2 s clip.
+        compose.onNodeWithTag("animate-in-length:5000000").assertExists()
+        compose.onNodeWithTag("animate-in-length:1500000").performClick()
+        assertEquals(
+            Animation(enter = "zoom_in", loop = "ken_burns", enterUs = 1_500_000),
+            picked.last(),
+        )
+    }
+
+    @Test
+    fun goingBothWaysEachLengthFitsHalfTheClip() {
+        show(
+            sunset.copy(
+                animation = Animation(
+                    enter = "zoom_in",
+                    exit = "fade",
+                    loop = "ken_burns",
+                    enterUs = 2_500_000,
+                ),
+            ),
+        )
+        // A length set on the desktop shows as it is; an unset one as the default.
+        compose.onNodeWithTag("animate-in-length").assertTextContains("2.5 s")
+        compose.onNodeWithTag("animate-out-length").assertTextContains("0.6 s")
+        compose.onNodeWithTag("animate-in-length").performClick()
+        // Half of 9.2 s is 4.6 s: up to 3 s.
+        compose.onNodeWithTag("animate-in-length:3000000").assertExists()
+        compose.onNodeWithTag("animate-in-length:5000000").assertDoesNotExist()
     }
 
     @Test

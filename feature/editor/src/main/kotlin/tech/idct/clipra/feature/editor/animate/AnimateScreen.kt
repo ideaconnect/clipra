@@ -15,8 +15,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -41,6 +48,7 @@ import tech.idct.clipra.feature.editor.layers.PREVIEW_HEIGHT
 import tech.idct.clipra.feature.editor.layers.displayName
 import tech.idct.clipra.feature.editor.layers.typeName
 import tech.idct.clipra.feature.editor.timeline.formatTimecode
+import java.util.Locale
 
 /** What the Animate board can change. */
 class AnimateActions(val onDone: () -> Unit, val onAnimation: (Animation) -> Unit)
@@ -107,8 +115,8 @@ fun AnimateScreen(
 
 /**
  * The Animate board's choices, also the tablet inspector's Animate tab (#69): in, out and, for
- * clips that aren't text, a loop. [wrap] lays the chips out in rows instead of one scrolling
- * line, as the narrower inspector does.
+ * clips that aren't text, a loop. A picked In or Out shows its Length (#332). [wrap] lays the
+ * chips out in rows instead of one scrolling line, as the narrower inspector does.
  */
 @Composable
 fun AnimateControls(
@@ -121,24 +129,48 @@ fun AnimateControls(
     val animation = clip.animation ?: Animation()
     val text = clip.type == ClipType.Text || clip.type == ClipType.TextCard
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        ChoiceRow(
-            title = stringResource(R.string.editor_animate_in),
-            choices = if (text) Animations.textIn else Animations.clipIn,
-            selected = animation.enter,
-            onPick = { onAnimation(animation.copy(enter = it)) },
-            tag = "animate-in",
-            wrap = wrap,
-            inset = inset,
-        )
-        ChoiceRow(
-            title = stringResource(R.string.editor_animate_out),
-            choices = if (text) Animations.textOut else Animations.clipOut,
-            selected = animation.exit,
-            onPick = { onAnimation(animation.copy(exit = it)) },
-            tag = "animate-out",
-            wrap = wrap,
-            inset = inset,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChoiceRow(
+                title = stringResource(R.string.editor_animate_in),
+                choices = if (text) Animations.textIn else Animations.clipIn,
+                selected = animation.enter,
+                onPick = { onAnimation(animation.copy(enter = it)) },
+                tag = "animate-in",
+                wrap = wrap,
+                inset = inset,
+            )
+            if (animation.enter != null) {
+                LengthField(
+                    animation = animation,
+                    out = false,
+                    durationUs = clip.durationUs,
+                    onAnimation = onAnimation,
+                    tag = "animate-in-length",
+                    modifier = Modifier.padding(horizontal = inset),
+                )
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChoiceRow(
+                title = stringResource(R.string.editor_animate_out),
+                choices = if (text) Animations.textOut else Animations.clipOut,
+                selected = animation.exit,
+                onPick = { onAnimation(animation.copy(exit = it)) },
+                tag = "animate-out",
+                wrap = wrap,
+                inset = inset,
+            )
+            if (animation.exit != null) {
+                LengthField(
+                    animation = animation,
+                    out = true,
+                    durationUs = clip.durationUs,
+                    onAnimation = onAnimation,
+                    tag = "animate-out-length",
+                    modifier = Modifier.padding(horizontal = inset),
+                )
+            }
+        }
         if (!text) {
             ChoiceRow(
                 title = stringResource(R.string.editor_animate_loop),
@@ -205,6 +237,79 @@ private fun ChoiceRow(
         }
     }
 }
+
+/**
+ * "Length   0.6 s" under a picked In or Out (#332): how long it plays, the length set or the
+ * default. A tap opens the lengths that fit the clip ([Animations.lengthChoices]), none when
+ * nothing does; a pick is one edit, kept to the room by [Animations.withLength].
+ */
+@Composable
+private fun LengthField(
+    animation: Animation,
+    out: Boolean,
+    durationUs: Long,
+    onAnimation: (Animation) -> Unit,
+    tag: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ClipraTheme.colors
+    val type = ClipraTheme.typography
+    val lengthUs = if (out) {
+        Animations.exitLengthUs(animation, durationUs)
+    } else {
+        Animations.enterLengthUs(animation, durationUs)
+    }
+    val choices = Animations.lengthChoices(animation, out, durationUs)
+    var open by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        Surface(
+            onClick = { open = true },
+            enabled = choices.isNotEmpty(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag(tag),
+            shape = ClipraTheme.shapes.button,
+            color = colors.surface,
+            contentColor = colors.textPrimary,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.editor_animate_length),
+                    style = type.body,
+                    color = colors.textSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = stringResource(R.string.editor_animate_seconds, seconds(lengthUs)),
+                    style = type.metaStrong,
+                )
+            }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            choices.forEach { us ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.editor_animate_seconds, seconds(us))) },
+                    onClick = {
+                        open = false
+                        onAnimation(Animations.withLength(animation, out, us, durationUs))
+                    },
+                    modifier = Modifier.testTag("$tag:$us"),
+                )
+            }
+        }
+    }
+}
+
+/** "0.6", or "2.25" for a length set to the hundredth (on the desktop). */
+private fun seconds(us: Long) = String.format(
+    Locale.getDefault(),
+    if (us % 100_000 == 0L) "%.1f" else "%.2f",
+    us / 1_000_000.0,
+)
 
 /** The name of animation [id] (#33). */
 internal fun animationName(id: String?): Int = when (id) {

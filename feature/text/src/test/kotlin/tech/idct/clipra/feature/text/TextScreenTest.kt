@@ -2,6 +2,7 @@ package tech.idct.clipra.feature.text
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -145,6 +146,16 @@ class TextScreenTest {
             }
         }
         compose.onNodeWithTag("text-in:typewriter").performScrollTo().assertIsSelected()
+        // The Length of In (#332): 0.6 s until one is picked; none for Out while it is None.
+        compose.onNodeWithTag("text-in-length").performScrollTo().assertTextContains("0.6 s")
+        compose.onNodeWithTag("text-out-length").assertDoesNotExist()
+        compose.onNodeWithTag("text-in-length").performSemanticsAction(SemanticsActions.OnClick)
+        // Going one way, In has the whole 3 s clip.
+        compose.onNodeWithTag("text-in-length:3000000").assertExists()
+        compose.onNodeWithTag("text-in-length:5000000").assertDoesNotExist()
+        compose.onNodeWithTag("text-in-length:1500000")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(Animation(enter = "typewriter", enterUs = 1_500_000), animated.last())
         compose.onNodeWithTag("text-out:fade").performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(Animation(enter = "typewriter", exit = "fade"), animated.last())
         compose.onNodeWithTag("text-in:none").performSemanticsAction(SemanticsActions.OnClick)

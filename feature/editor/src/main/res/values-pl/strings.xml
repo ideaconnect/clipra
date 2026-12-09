@@ -170,6 +170,8 @@
     <string name="editor_animate_in">Wejście</string>
     <string name="editor_animate_out">Wyjście</string>
     <string name="editor_animate_loop">Pętla</string>
+    <string name="editor_animate_length">Długość</string>
+    <string name="editor_animate_seconds">%1$s s</string>
     <string name="editor_animation_none">Brak</string>
     <string name="editor_animation_fade">Przenikanie</string>
     <string name="editor_animation_zoom_in">Przybliżenie</string>
