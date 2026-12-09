@@ -82,4 +82,20 @@ enum class Background {
     White,
     Yellow,
     Blur,
+    ;
+
+    /** The card colour a new text card takes on this background (#335); black on Blur. */
+    val color: Long
+        get() = when (this) {
+            Black, Blur -> TextColors.BLACK
+            White -> TextColors.WHITE
+            Yellow -> TextColors.YELLOW
+        }
+
+    /** The words colour that stands out on [color]. */
+    val wordsColor: Long
+        get() = when (this) {
+            Black, Blur -> TextColors.WHITE
+            White, Yellow -> TextColors.BLACK
+        }
 }

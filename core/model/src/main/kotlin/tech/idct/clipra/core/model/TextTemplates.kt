@@ -10,17 +10,30 @@ import kotlinx.serialization.json.Json
  * [spec]'s words are what the template's tile shows; applying it keeps the clip's own words.
  */
 @Serializable
-data class TextTemplate(val id: String, val spec: TextSpec, val y: Float? = null)
+data class TextTemplate(val id: String, val spec: TextSpec, val y: Float? = null) {
+    /**
+     * This template on [background] (#335): only the built-in Text card is recoloured, its card
+     * colour and the words colour that stands out on it; every other template comes back as is.
+     */
+    fun on(background: Background): TextTemplate = if (id != TextTemplates.CARD) {
+        this
+    } else {
+        copy(spec = spec.copy(color = background.wordsColor, background = background.color))
+    }
+}
 
 /** The built-in templates of spec section 10, and the user's saved ones as JSON. */
 object TextTemplates {
     /** Ids of templates the user saved start with this. */
     const val SAVED = "saved:"
 
+    /** The built-in Text card's id (#335): the one template [TextTemplate.on] recolours. */
+    const val CARD = "card"
+
     /** Text card, Title, Lower third, Subtitle, Callout and End credits, as the board orders them. */
     val builtIn: List<TextTemplate> = listOf(
         TextTemplate(
-            "card",
+            CARD,
             TextSpec(
                 "DAY TWO",
                 font = TextFonts.BRICOLAGE,
@@ -88,6 +101,9 @@ object TextTemplates {
             ),
         ),
     )
+
+    /** [builtIn] on [background] (#335): new text cards take the project's background colour. */
+    fun builtInOn(background: Background): List<TextTemplate> = builtIn.map { it.on(background) }
 
     /** [clip]'s look as a template to save, its words kept as the tile's sample. */
     fun of(clip: Clip, id: String): TextTemplate? {

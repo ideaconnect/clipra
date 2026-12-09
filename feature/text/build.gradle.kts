@@ -13,4 +13,7 @@ dependencies {
     implementation(project(":core:engine"))
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
+
+    // The view model test builds TextTemplateRepository on a real DataStore (#335).
+    testImplementation(libs.androidx.datastore.preferences)
 }

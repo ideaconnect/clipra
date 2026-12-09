@@ -22,7 +22,7 @@ Screens: `Main`, `NewProject`, `TabletHome`.
 - Layouts ("mosaic" = split screen): Single, Split 2, Split 3, 2×2, 3×3. Each cell is a region clips can be dropped into.
 - Resolution: HD 720p, FHD 1080p, 2K 1440p, 4K 2160p. The number is the short side in every ratio; the long side follows the ratio, rounded to an even number. Output size is shown live (for example 9:16 FHD = 1080 × 1920, 16:9 4K = 3840 × 2160, 21:9 FHD = 2520 × 1080).
 - Frame rate: 24, 25, 30, 50, 60.
-- Background: Black, White, Yellow, Blur. Fills empty space and is the default colour of text cards.
+- Background: Black, White, Yellow, Blur. Fills empty space and is the default colour of text cards. Home's Text card and the Text card template make a card in that colour, with black words on White and Yellow and white words on Black; on Blur the card is black. Saved templates keep their own colours.
 - Projects autosave continuously. The project format must be versioned.
 
 ## 3. Editor and timeline
