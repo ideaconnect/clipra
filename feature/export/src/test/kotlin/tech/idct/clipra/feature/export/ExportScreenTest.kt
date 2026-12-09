@@ -254,10 +254,14 @@ class ExportScreenTest {
         compose.onNodeWithTag("extra:Captions").assertIsSelected().assertIsNotEnabled()
     }
 
-    /** Export whose settings change as the view model applies them; [changes] lists each. */
+    /**
+     * Export whose settings change as the view model applies them; [changes] lists each, and
+     * [exports] the settings each Export to Gallery tap starts with.
+     */
     private fun exportWith(
         start: ExportSettings,
         changes: MutableList<ExportSettings>,
+        exports: MutableList<ExportSettings> = mutableListOf(),
     ): (ExportSettings) -> Unit {
         var settings by mutableStateOf(start)
         compose.setContent {
@@ -270,7 +274,7 @@ class ExportScreenTest {
                         changes += it
                         settings = it
                     },
-                    onExport = {},
+                    onExport = { exports += settings },
                     onBack = {},
                 )
             }
@@ -317,22 +321,27 @@ class ExportScreenTest {
         compose.onNodeWithText("4.1 Mbps · HEVC").assertExists()
     }
 
-    /** A typed bitrate takes a comma or a dot and is held within 0.5 to 200 Mbps. */
+    /**
+     * A typed bitrate is applied as it is typed, with a comma or a dot, and held within 0.5 to
+     * 200 Mbps; the typed text stays until Done.
+     */
     @Test
-    fun aTypedBitrateIsAppliedOnDone() {
+    fun aTypedBitrateIsAppliedAsItIsTyped() {
         Locale.setDefault(Locale.US)
         val changes = mutableListOf<ExportSettings>()
         exportWith(ExportSettings(customMbps = 12.0), changes)
         val field = compose.onNodeWithTag("custom-mbps").performScrollTo()
         field.performTextReplacement("35,5")
-        field.performImeAction()
         assertEquals(35.5, changes.last().customMbps)
-        field.assertTextEquals("35.5")
         compose.onNodeWithText("35.5 Mbps · H.264").assertExists()
+        field.assertTextEquals("35,5")
+        field.performImeAction()
+        field.assertTextEquals("35.5")
 
         field.performTextReplacement("1000")
-        field.performImeAction()
         assertEquals(200.0, changes.last().customMbps)
+        field.assertTextEquals("1000")
+        field.performImeAction()
         field.assertTextEquals("200.0")
         compose.onNodeWithText("200.0 Mbps · H.264").assertExists()
     }
@@ -383,6 +392,53 @@ class ExportScreenTest {
         compose.onNodeWithTag("custom-bitrate").performScrollTo().performClick()
         assertEquals(ExportSettings(quality = ExportQuality.Smaller), changes.last())
         compose.onNodeWithText("Smaller").assertIsSelected()
+    }
+
+    /** Typed without Done, a bitrate is already applied, so a preset tap still ends it. */
+    @Test
+    fun aPresetTappedAfterTypingEndsTheCustomBitrate() {
+        Locale.setDefault(Locale.US)
+        val changes = mutableListOf<ExportSettings>()
+        exportWith(ExportSettings(customMbps = 12.0), changes)
+        compose.onNodeWithTag("custom-mbps").performScrollTo().performTextReplacement("50")
+        compose.onNodeWithText("High").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(ExportSettings(quality = ExportQuality.High), changes.last())
+        compose.onNodeWithText("High").assertIsSelected()
+        compose.onNodeWithTag("custom-bitrate").assertIsOff()
+        compose.onNodeWithTag("custom-mbps").assertDoesNotExist()
+    }
+
+    /** Typed without Done, a bitrate does not turn the switch on again once it is off. */
+    @Test
+    fun theSwitchTurnedOffAfterTypingEndsTheCustomBitrate() {
+        Locale.setDefault(Locale.US)
+        val changes = mutableListOf<ExportSettings>()
+        exportWith(ExportSettings(customMbps = 12.0), changes)
+        compose.onNodeWithTag("custom-mbps").performScrollTo().performTextReplacement("50")
+        compose.onNodeWithTag("custom-bitrate").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(ExportSettings(), changes.last())
+        compose.onNodeWithTag("custom-bitrate").assertIsOff()
+        compose.onNodeWithTag("custom-mbps").assertDoesNotExist()
+    }
+
+    /** Export to Gallery right after typing, without Done, exports the typed bitrate, held. */
+    @Test
+    fun exportAfterTypingTakesTheTypedBitrate() {
+        Locale.setDefault(Locale.US)
+        val changes = mutableListOf<ExportSettings>()
+        val exports = mutableListOf<ExportSettings>()
+        exportWith(ExportSettings(customMbps = 12.0), changes, exports)
+        val field = compose.onNodeWithTag("custom-mbps").performScrollTo()
+        field.performTextReplacement("50")
+        compose.onNodeWithTag("export-to-gallery").performClick()
+        assertEquals(50.0, exports.last().customMbps)
+
+        field.performTextReplacement("0,1")
+        compose.onNodeWithTag("export-to-gallery").performClick()
+        assertEquals(0.5, exports.last().customMbps)
+        assertEquals(2, exports.size)
     }
 
     /** The design state with a custom bitrate: everything fits (#333). */

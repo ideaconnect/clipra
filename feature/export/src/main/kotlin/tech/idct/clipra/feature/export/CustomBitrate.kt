@@ -73,8 +73,10 @@ internal fun parseMbps(text: String): Double? =
 
 /**
  * "Bitrate 12.0 Mbps", one decimal in the user's number format, as the rate line shows it.
- * Typing a value and pressing Done, or leaving the field, applies it; a text that is not a
- * number changes nothing and the value shows again.
+ * A value is applied as it is typed, so a preset tap, the switch or Export to Gallery right
+ * after it, without Done, already sees it. A text that is not a number changes nothing. The
+ * typed text stays while the field has the focus; once Done or a tap elsewhere takes the focus,
+ * the field shows the applied value again.
  */
 @Composable
 private fun BitrateField(mbps: Double, onValue: (Double) -> Unit) {
@@ -104,7 +106,12 @@ private fun BitrateField(mbps: Double, onValue: (Double) -> Unit) {
         Text(text = label, style = type.caption, color = colors.textSecondary)
         BasicTextField(
             value = text,
-            onValueChange = { text = it },
+            onValueChange = {
+                text = it
+                // Applied at once: the tap that ends Custom also removes the field, and a tap on
+                // another control keeps its focus, so an apply on focus loss would come too late.
+                parseMbps(it)?.let(onValue)
+            },
             singleLine = true,
             textStyle = valueStyle,
             cursorBrush = SolidColor(colors.accent),
@@ -117,12 +124,7 @@ private fun BitrateField(mbps: Double, onValue: (Double) -> Unit) {
                 .weight(1f)
                 .semantics { contentDescription = label }
                 .testTag("custom-mbps")
-                .onFocusChanged { state ->
-                    if (focused && !state.isFocused && text != shown) {
-                        parseMbps(text)?.let(onValue)
-                    }
-                    focused = state.isFocused
-                },
+                .onFocusChanged { state -> focused = state.isFocused },
         )
         Text(
             text = stringResource(R.string.export_mbps),
