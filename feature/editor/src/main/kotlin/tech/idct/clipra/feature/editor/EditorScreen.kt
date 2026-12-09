@@ -119,6 +119,8 @@ class EditorCallbacks(
     /** Cut left and Cut right (#293) on the selected clip, at the playhead. */
     val onCutLeft: () -> Unit = {},
     val onCutRight: () -> Unit = {},
+    /** Moves the playhead by one frame, forward or back (#342). */
+    val onStepFrame: (forward: Boolean) -> Unit = {},
     /** Moves a layer to [toIndex] (0 = L1), from the quick actions' Layer order (#293). */
     val onMoveLayer: (layerId: String, toIndex: Int) -> Unit = { _, _ -> },
 )

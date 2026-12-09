@@ -460,20 +460,12 @@ class EditorViewModel @Inject constructor(
 
     fun setRipple(on: Boolean) = mutableState.update { it.copy(ripple = on) }
 
-    /** Moves the playhead to the nearest clip start or end before it, or after it (#69). */
-    fun seekToCut(forward: Boolean) {
+    /** Moves the playhead by one frame of the project's frame rate, forward or back (#342). */
+    fun stepFrame(forward: Boolean) {
         val project = state.value.project ?: return
+        val frameUs = project.format.frameRate.frameUs
         val now = state.value.playheadUs
-        val edges = (
-            project.layers.flatMap { it.clips }.flatMap { listOf(it.startUs, it.endUs) } +
-                listOf(0L, project.durationUs)
-            ).distinct()
-        val to = if (forward) {
-            edges.filter { it > now + CUT_SLOP_US }.minOrNull()
-        } else {
-            edges.filter { it < now - CUT_SLOP_US }.maxOrNull()
-        }
-        to?.let(::seek)
+        seek(if (forward) now + frameUs else now - frameUs)
     }
 
     /**
@@ -1015,9 +1007,6 @@ class EditorViewModel @Inject constructor(
 
         /** A voiceover is never shorter than a clip can be. */
         const val MIN_VOICEOVER_US = 100_000L
-
-        /** Previous and next cut skip one this close to the playhead. */
-        const val CUT_SLOP_US = 10_000L
 
         /** The side of the frame Auto looks at. */
         const val AUTO_SIDE = 256

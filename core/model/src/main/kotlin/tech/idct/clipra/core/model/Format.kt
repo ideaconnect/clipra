@@ -73,6 +73,15 @@ enum class FrameRate(val fps: Int) {
     Fps30(30),
     Fps50(50),
     Fps60(60),
+    ;
+
+    /**
+     * One frame of this rate, in microseconds, rounded up (#342). Rounded down, a step from a
+     * clip's edge would land 1 µs short of [tech.idct.clipra.core.model.edit.MIN_CLIP_US], the
+     * first place Split works.
+     */
+    val frameUs: Long
+        get() = (1_000_000L + fps - 1) / fps
 }
 
 /**

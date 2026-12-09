@@ -508,6 +508,10 @@ private fun EditorRoute(
             playing = false
             viewModel.cutRight()
         },
+        onStepFrame = {
+            playing = false
+            viewModel.stepFrame(it)
+        },
         onMoveLayer = viewModel::moveLayer,
         onFreeze = viewModel::freeze,
         onReverse = {
@@ -725,10 +729,6 @@ private fun EditorRoute(
             callbacks = callbacks,
             actions = TabletEditorActions(
                 onAddMedia = { whenNotRecording { viewModel.addToTimeline(it) } },
-                onSeekCut = {
-                    playing = false
-                    viewModel.seekToCut(it)
-                },
                 onSnap = viewModel::setSnap,
                 onRipple = viewModel::setRipple,
                 onAddLayer = viewModel::addLayer,

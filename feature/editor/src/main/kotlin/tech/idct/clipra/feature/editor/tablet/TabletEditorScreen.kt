@@ -74,8 +74,6 @@ import kotlin.math.roundToInt
 class TabletEditorActions(
     /** Puts the project's media on the timeline at the playhead. */
     val onAddMedia: (mediaId: String) -> Unit,
-    /** Moves the playhead to the previous or the next cut. */
-    val onSeekCut: (forward: Boolean) -> Unit,
     val onSnap: (Boolean) -> Unit,
     val onRipple: (Boolean) -> Unit,
     val onAddLayer: () -> Unit,
@@ -230,7 +228,6 @@ fun TabletEditorScreen(
                     state = state,
                     playing = playing,
                     callbacks = callbacks,
-                    onSeekCut = actions.onSeekCut,
                     fullscreen = fullscreen,
                     onFullscreen = { fullscreen = it },
                     preview = preview,
@@ -425,7 +422,6 @@ private fun PreviewPane(
     state: EditorUiState,
     playing: Boolean,
     callbacks: EditorCallbacks,
-    onSeekCut: (Boolean) -> Unit,
     fullscreen: Boolean,
     onFullscreen: (Boolean) -> Unit,
     preview: @Composable () -> Unit,
@@ -485,16 +481,16 @@ private fun PreviewPane(
             }
             IconAction(
                 icon = ClipraIcons.SkipBack,
-                contentDescription = stringResource(R.string.editor_tablet_previous_cut),
-                onClick = { onSeekCut(false) },
-                modifier = Modifier.testTag("previous-cut"),
+                contentDescription = stringResource(R.string.editor_previous_frame),
+                onClick = { callbacks.onStepFrame(false) },
+                modifier = Modifier.testTag("previous-frame"),
             )
             PlayButton(playing, callbacks.onPlayPause)
             IconAction(
                 icon = ClipraIcons.SkipForward,
-                contentDescription = stringResource(R.string.editor_tablet_next_cut),
-                onClick = { onSeekCut(true) },
-                modifier = Modifier.testTag("next-cut"),
+                contentDescription = stringResource(R.string.editor_next_frame),
+                onClick = { callbacks.onStepFrame(true) },
+                modifier = Modifier.testTag("next-frame"),
             )
             Row(
                 modifier = Modifier.weight(1f),

@@ -130,11 +130,11 @@ class TabletEditorScreenTest {
         onDuplicate = {}, onDelete = {}, onFreeze = {}, onExtract = { calls += "detach" },
         onLayers = {}, onCrop = {}, onDismissMessage = {},
         timeline = TimelineActions({}, {}, {}, { _, _, _ -> }, { _, _, _ -> }, {}),
+        onStepFrame = { calls += "frame:$it" },
     )
 
     private val actions = TabletEditorActions(
         onAddMedia = { calls += "add:$it" },
-        onSeekCut = { calls += "cut:$it" },
         onSnap = { calls += "snap:$it" },
         onRipple = {},
         onAddLayer = {},
@@ -200,10 +200,11 @@ class TabletEditorScreenTest {
         compose.onNodeWithTag("bin:tram.mp4").performClick()
         compose.onNodeWithTag("tool:Stabilize").performClick()
         compose.onNodeWithTag("snap").performClick()
-        compose.onNodeWithTag("next-cut").performClick()
+        compose.onNodeWithTag("previous-frame").performClick()
+        compose.onNodeWithTag("next-frame").performClick()
         compose.onNodeWithTag("layer-header:L6").assertExists()
         assertEquals(
-            listOf("add:tram", "stabilize", "snap:false", "cut:true"),
+            listOf("add:tram", "stabilize", "snap:false", "frame:false", "frame:true"),
             calls,
         )
     }

@@ -10,6 +10,7 @@ import tech.idct.clipra.core.model.Animation
 import tech.idct.clipra.core.model.CaptionSpec
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
+import tech.idct.clipra.core.model.FrameRate
 import tech.idct.clipra.core.model.Layer
 import tech.idct.clipra.core.model.LinkGroup
 import tech.idct.clipra.core.model.MediaAsset
@@ -224,6 +225,15 @@ class ClipCommandsTest {
         assertFalse(talk.canSplitAt(20 * sec - MIN_CLIP_US + 1))
         assertFalse(talk.canSplitAt(5 * sec))
         assertFalse(talk.canSplitAt(21 * sec))
+    }
+
+    /** The default frame rate's frame lands exactly on the first place Split works (#342). */
+    @Test
+    fun aFrameAtThirtyFpsLandsWhereSplitWorks() {
+        val talk = captioned.clip("talk")
+        val frameUs = FrameRate.Fps30.frameUs
+        assertTrue(talk.canSplitAt(talk.startUs + frameUs))
+        assertTrue(talk.canSplitAt(talk.endUs - frameUs))
     }
 
     /**

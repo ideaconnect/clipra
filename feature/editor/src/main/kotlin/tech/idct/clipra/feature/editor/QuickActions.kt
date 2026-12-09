@@ -27,10 +27,11 @@ import tech.idct.clipra.core.model.edit.canSplitAt
 
 /**
  * The quick actions on the selected clip (#293), a row between the timeline and the clip tools:
- * Layer order on the left, Cut left, Split and Cut right in the middle, Delete on the right. The
- * cuts are off unless the playhead is inside the clip far enough to split it there, by the rule
- * Split itself follows ([canSplitAt]). A locked layer is not an off state: the edit is refused
- * and the editor says why.
+ * Layer order on the left, Previous frame, Cut left, Split, Cut right, Next frame in the middle,
+ * Delete on the right. The cuts are off unless the playhead is inside the clip far enough to
+ * split it there, by the rule Split itself follows ([canSplitAt]). A locked layer is not an off
+ * state: the edit is refused and the editor says why. Previous frame and Next frame are always
+ * on: at either end of the project, a tap leaves the playhead where it is (#342).
  */
 @Composable
 internal fun QuickActions(
@@ -53,6 +54,12 @@ internal fun QuickActions(
         LayerOrder(project, layer.id, callbacks.onMoveLayer)
         Spacer(Modifier.weight(1f))
         IconAction(
+            icon = ClipraIcons.SkipBack,
+            contentDescription = stringResource(R.string.editor_previous_frame),
+            onClick = { callbacks.onStepFrame(false) },
+            modifier = Modifier.testTag("previous-frame"),
+        )
+        IconAction(
             icon = ClipraIcons.CutLeft,
             contentDescription = stringResource(R.string.editor_quick_cut_left),
             onClick = callbacks.onCutLeft,
@@ -72,6 +79,12 @@ internal fun QuickActions(
             onClick = callbacks.onCutRight,
             enabled = canCut,
             modifier = Modifier.testTag("quick-cut-right"),
+        )
+        IconAction(
+            icon = ClipraIcons.SkipForward,
+            contentDescription = stringResource(R.string.editor_next_frame),
+            onClick = { callbacks.onStepFrame(true) },
+            modifier = Modifier.testTag("next-frame"),
         )
         Spacer(Modifier.weight(1f))
         IconAction(

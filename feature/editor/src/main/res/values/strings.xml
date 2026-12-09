@@ -55,8 +55,10 @@
     <string name="editor_tool_replace">Replace</string>
     <!-- The quick actions on a selected clip (#293); the cuts say which part goes -->
     <string name="editor_quick_layer_order">Layer order</string>
+    <string name="editor_previous_frame">Previous frame</string>
     <string name="editor_quick_cut_left">Cut left: remove the part before the playhead</string>
     <string name="editor_quick_cut_right">Cut right: remove the part after the playhead</string>
+    <string name="editor_next_frame">Next frame</string>
     <string name="editor_message_locked">That layer is locked</string>
     <string name="editor_message_no_room">There\'s another clip in the way</string>
     <string name="editor_message_out_of_range">Can\'t do that here</string>
@@ -221,8 +223,6 @@
     <string name="editor_tablet_open_gallery">Open the gallery</string>
     <string name="editor_tablet_add_media">Add %1$s at the playhead</string>
     <string name="editor_tablet_photo_badge">IMG</string>
-    <string name="editor_tablet_previous_cut">Previous cut</string>
-    <string name="editor_tablet_next_cut">Next cut</string>
     <string name="editor_tablet_fit">Fit · %1$d%%</string>
     <string name="editor_tablet_fullscreen">Full screen preview</string>
     <string name="editor_tablet_exit_fullscreen">Leave full screen</string>

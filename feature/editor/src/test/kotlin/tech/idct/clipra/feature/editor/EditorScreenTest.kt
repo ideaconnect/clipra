@@ -557,15 +557,18 @@ class EditorScreenTest {
                 timeline = noop.timeline,
                 onCutLeft = { calls += "cut left" },
                 onCutRight = { calls += "cut right" },
+                onStepFrame = { calls += "frame:$it" },
                 onMoveLayer = { layer, to -> calls += "move $layer to $to" },
             ),
         )
 
+        compose.onNodeWithTag("previous-frame").performClick()
         compose.onNodeWithContentDescription("Cut left: remove the part before the playhead")
             .performClick()
         compose.onNodeWithTag("quick-split").assertContentDescriptionEquals("Split").performClick()
         compose.onNodeWithContentDescription("Cut right: remove the part after the playhead")
             .performClick()
+        compose.onNodeWithTag("next-frame").performClick()
         compose.onNodeWithTag("quick-delete").assertContentDescriptionEquals("Delete")
             .performClick()
         // sunset is on L3, so its layer can go either way: to L4 (index 3) or L2 (index 1).
@@ -574,7 +577,16 @@ class EditorScreenTest {
         compose.onNodeWithContentDescription("Layer order").performClick()
         compose.onNodeWithText("Move layer down").performClick()
         assertEquals(
-            listOf("cut left", "split", "cut right", "delete", "move L3 to 3", "move L3 to 1"),
+            listOf(
+                "frame:false",
+                "cut left",
+                "split",
+                "cut right",
+                "frame:true",
+                "delete",
+                "move L3 to 3",
+                "move L3 to 1",
+            ),
             calls,
         )
     }
