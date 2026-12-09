@@ -123,16 +123,17 @@ class SplitClip(
     private fun Clip.splitAt(atUs: Long, rightId: String): Pair<Clip, Clip> {
         // A caption's words are timed from its start: each part keeps its own (#45).
         val cut = atUs - startUs
-        // The animation in stays at the start, and the one out at the end (#33).
+        // The animation in stays at the start, and the one out at the end (#33), each with its
+        // length (#332).
         val left = played(0, cut).copy(
             caption = caption?.let { c -> c.copy(words = c.words.filter { it.startUs < cut }) },
-            animation = animation?.copy(exit = null)?.takeIf { !it.isEmpty },
+            animation = animation?.copy(exit = null, exitUs = null)?.takeIf { !it.isEmpty },
         )
         // Both parts keep every keyframe (#21), so the animation goes on where it was.
         val right = played(cut, durationUs).withKeyframesShifted(-cut).copy(
             id = rightId,
             startUs = atUs,
-            animation = animation?.copy(enter = null)?.takeIf { !it.isEmpty },
+            animation = animation?.copy(enter = null, enterUs = null)?.takeIf { !it.isEmpty },
             caption = caption?.let { c ->
                 c.copy(
                     words = c.words.filter { it.startUs >= cut }.map {
@@ -297,7 +298,9 @@ class FreezeFrame(
             opacity = Keyframed(clip.opacityAt(cut)),
             mask = clip.maskAt(cut),
             maskKeyframes = emptyList(),
-            animation = clip.animation?.copy(enter = null, exit = null)?.takeIf { !it.isEmpty },
+            animation = clip.animation
+                ?.copy(enter = null, exit = null, enterUs = null, exitUs = null)
+                ?.takeIf { !it.isEmpty },
             frozenFrom = clip.frozenFrom ?: before,
         )
         return edited.updateLayer(layer.id) { it.withClip(still) }
@@ -565,7 +568,7 @@ private fun Clip.retimed(before: Clip, after: Clip): Clip {
 
 /**
  * Animates a clip (#33): in, out and loop for pictures, in and out for text. Null, or an empty
- * animation, takes it away.
+ * animation, takes it away; lengths without an animation in, out or in a loop are empty (#332).
  */
 data class SetAnimation(val clipId: String, val animation: Animation?) : EditCommand {
     override fun apply(project: Project): Project {

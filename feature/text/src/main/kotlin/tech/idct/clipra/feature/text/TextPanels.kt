@@ -261,7 +261,7 @@ internal fun TextInspector(
         TextWords(spec, draft, actions)
         TextColorPickers(spec, actions)
         TextSizeAndWeight(spec, project.format.outputSize.height, actions)
-        TextAnimations(clip.animation ?: Animation(), actions)
+        TextAnimations(clip.animation ?: Animation(), clip.durationUs, actions)
     }
 }
 

@@ -170,6 +170,8 @@
     <string name="editor_animate_in">In</string>
     <string name="editor_animate_out">Out</string>
     <string name="editor_animate_loop">Loop</string>
+    <string name="editor_animate_length">Length</string>
+    <string name="editor_animate_seconds">%1$s s</string>
     <string name="editor_animation_none">None</string>
     <string name="editor_animation_fade">Fade</string>
     <string name="editor_animation_zoom_in">Zoom in</string>

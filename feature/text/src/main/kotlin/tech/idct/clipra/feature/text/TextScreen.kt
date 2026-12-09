@@ -83,6 +83,7 @@ import tech.idct.clipra.core.model.TextEffects
 import tech.idct.clipra.core.model.TextSpec
 import tech.idct.clipra.core.model.TextTemplate
 import tech.idct.clipra.core.model.TextTemplates
+import java.util.Locale
 import android.graphics.Color as AndroidColor
 import androidx.compose.ui.text.style.TextAlign as ComposeTextAlign
 import tech.idct.clipra.core.fonts.R as FontsR
@@ -178,7 +179,7 @@ fun TextScreen(
                     onSave = actions.onSaveTemplate,
                     onDelete = actions.onDeleteTemplate,
                 )
-                TextAnimations(clip.animation ?: Animation(), actions)
+                TextAnimations(clip.animation ?: Animation(), clip.durationUs, actions)
                 TextSizeAndWeight(spec, output.height, actions)
             }
         },
@@ -528,24 +529,106 @@ internal fun TextColorPickers(spec: TextSpec, actions: TextActions) {
     )
 }
 
-/** Animation in and out (#33). */
+/** Animation in and out (#33), each with its Length while picked (#332). */
 @Composable
-internal fun TextAnimations(animation: Animation, actions: TextActions) {
-    AnimationRow(
-        title = stringResource(R.string.text_animation_in),
-        choices = Animations.textIn,
-        selected = animation.enter,
-        onPick = { actions.onAnimation(animation.copy(enter = it)) },
-        tag = "text-in",
-    )
-    AnimationRow(
-        title = stringResource(R.string.text_animation_out),
-        choices = Animations.textOut,
-        selected = animation.exit,
-        onPick = { actions.onAnimation(animation.copy(exit = it)) },
-        tag = "text-out",
-    )
+internal fun TextAnimations(animation: Animation, durationUs: Long, actions: TextActions) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AnimationRow(
+            title = stringResource(R.string.text_animation_in),
+            choices = Animations.textIn,
+            selected = animation.enter,
+            onPick = { actions.onAnimation(animation.copy(enter = it)) },
+            tag = "text-in",
+        )
+        if (animation.enter != null) {
+            AnimationLength(animation, out = false, durationUs, actions, tag = "text-in-length")
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AnimationRow(
+            title = stringResource(R.string.text_animation_out),
+            choices = Animations.textOut,
+            selected = animation.exit,
+            onPick = { actions.onAnimation(animation.copy(exit = it)) },
+            tag = "text-out",
+        )
+        if (animation.exit != null) {
+            AnimationLength(animation, out = true, durationUs, actions, tag = "text-out-length")
+        }
+    }
 }
+
+/**
+ * "Length   0.6 s" under a picked In or Out (#332): how long it plays, the length set or the
+ * default. A tap opens the lengths that fit the clip ([Animations.lengthChoices]), none when
+ * nothing does; a pick is one edit, kept to the room by [Animations.withLength].
+ */
+@Composable
+private fun AnimationLength(
+    animation: Animation,
+    out: Boolean,
+    durationUs: Long,
+    actions: TextActions,
+    tag: String,
+) {
+    val colors = ClipraTheme.colors
+    val type = ClipraTheme.typography
+    val lengthUs = if (out) {
+        Animations.exitLengthUs(animation, durationUs)
+    } else {
+        Animations.enterLengthUs(animation, durationUs)
+    }
+    val choices = Animations.lengthChoices(animation, out, durationUs)
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Surface(
+            onClick = { open = true },
+            enabled = choices.isNotEmpty(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag(tag),
+            shape = ClipraTheme.shapes.button,
+            color = colors.surface,
+            contentColor = colors.textPrimary,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.text_animation_length),
+                    style = type.body,
+                    color = colors.textSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = stringResource(R.string.text_animation_seconds, seconds(lengthUs)),
+                    style = type.metaStrong,
+                )
+            }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            choices.forEach { us ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.text_animation_seconds, seconds(us))) },
+                    onClick = {
+                        open = false
+                        actions.onAnimation(Animations.withLength(animation, out, us, durationUs))
+                    },
+                    modifier = Modifier.testTag("$tag:$us"),
+                )
+            }
+        }
+    }
+}
+
+/** "0.6", or "2.25" for a length set to the hundredth (on the desktop). */
+private fun seconds(us: Long) = String.format(
+    Locale.getDefault(),
+    if (us % 100_000 == 0L) "%.1f" else "%.2f",
+    us / 1_000_000.0,
+)
 
 /** The size, in pixels of an output [outputHeight] high, and the weight. */
 @Composable

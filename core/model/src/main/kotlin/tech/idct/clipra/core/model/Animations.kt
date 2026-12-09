@@ -25,8 +25,58 @@ object Animations {
     val clipOut = listOf("fade", "zoom_out", "slide_down")
     val clipLoop = listOf("ken_burns", "shake", "pulse")
 
-    /** How long an animation in or out lasts: 0.6 s, or half a shorter clip. */
+    /** How long an animation in or out lasts with no length set: 0.6 s, or half a shorter clip. */
     fun lengthUs(clipDurationUs: Long): Long = min(LENGTH_US, clipDurationUs / 2).coerceAtLeast(1)
+
+    /**
+     * How long [animation]'s In lasts on a clip [durationUs] long (#332, the desktop's rule):
+     * [lengthUs] when no length is set; otherwise the length set, at least [MIN_LENGTH_US] and at
+     * most the room the clip has ([roomUs]). The room wins over the floor on a very short clip.
+     */
+    fun enterLengthUs(animation: Animation, durationUs: Long): Long =
+        lengthSet(animation.enterUs, roomUs(animation, out = false, durationUs), durationUs)
+
+    /** How long [animation]'s Out lasts: as [enterLengthUs], with In the other side. */
+    fun exitLengthUs(animation: Animation, durationUs: Long): Long =
+        lengthSet(animation.exitUs, roomUs(animation, out = true, durationUs), durationUs)
+
+    /**
+     * [animation] with In (Out when [out]) set to last [lengthUs] on a clip [durationUs] long,
+     * held to what it can last there ([enterLengthUs], [exitLengthUs]).
+     */
+    fun withLength(
+        animation: Animation,
+        out: Boolean,
+        lengthUs: Long,
+        durationUs: Long,
+    ): Animation = if (out) {
+        animation.copy(exitUs = exitLengthUs(animation.copy(exitUs = lengthUs), durationUs))
+    } else {
+        animation.copy(enterUs = enterLengthUs(animation.copy(enterUs = lengthUs), durationUs))
+    }
+
+    /**
+     * The longest In (Out when [out]) can last on a clip [durationUs] long: half the clip when
+     * the other side has an animation picked, the whole clip when it has none.
+     */
+    fun roomUs(animation: Animation, out: Boolean, durationUs: Long): Long {
+        val bothWays = if (out) animation.enter != null else animation.exit != null
+        return if (bothWays) durationUs / 2 else durationUs
+    }
+
+    /**
+     * The lengths offered for In (Out when [out]) on a clip [durationUs] long: those of
+     * 0.1 s to 5 s that fit its [roomUs]. Empty when none does.
+     */
+    fun lengthChoices(animation: Animation, out: Boolean, durationUs: Long): List<Long> {
+        val room = roomUs(animation, out, durationUs)
+        return LENGTH_CHOICES_US.filter { it <= room }
+    }
+
+    private fun lengthSet(setUs: Long?, roomUs: Long, durationUs: Long): Long {
+        if (setUs == null) return lengthUs(durationUs)
+        return setUs.coerceAtLeast(MIN_LENGTH_US).coerceAtMost(roomUs).coerceAtLeast(1)
+    }
 
     /** A clip's place and opacity at a moment, its animations applied. */
     data class Motion(val transform: Transform, val opacity: Float)
@@ -39,7 +89,7 @@ object Animations {
         if (animation == null) return Motion(base, 1f)
         var t = base
         var opacity = 1f
-        val length = lengthUs(durationUs)
+        val length = enterLengthUs(animation, durationUs)
         val enter = animation.enter
         if (enter != null && offsetUs < length) {
             val p = (offsetUs.toFloat() / length).coerceIn(0f, 1f)
@@ -64,9 +114,10 @@ object Animations {
             }
         }
         val exit = animation.exit
-        val exitFrom = durationUs - length
+        val exitLength = exitLengthUs(animation, durationUs)
+        val exitFrom = durationUs - exitLength
         if (exit != null && offsetUs > exitFrom) {
-            val q = ((offsetUs - exitFrom).toFloat() / length).coerceIn(0f, 1f)
+            val q = ((offsetUs - exitFrom).toFloat() / exitLength).coerceIn(0f, 1f)
             val e = easeIn(q)
             when (exit) {
                 "fade" -> opacity *= 1 - q
@@ -107,13 +158,14 @@ object Animations {
     /** The text animation [offsetUs] into a clip [durationUs] long, if one is playing. */
     fun textMotion(animation: Animation?, offsetUs: Long, durationUs: Long): TextMotion? {
         if (animation == null) return null
-        val length = lengthUs(durationUs)
+        val length = enterLengthUs(animation, durationUs)
         animation.enter?.takeIf { offsetUs < length }?.let {
             return TextMotion(it, (offsetUs.toFloat() / length).coerceIn(0f, 1f), exit = false)
         }
-        val exitFrom = durationUs - length
+        val exitLength = exitLengthUs(animation, durationUs)
+        val exitFrom = durationUs - exitLength
         animation.exit?.takeIf { offsetUs >= exitFrom }?.let {
-            val progress = ((offsetUs - exitFrom).toFloat() / length).coerceIn(0f, 1f)
+            val progress = ((offsetUs - exitFrom).toFloat() / exitLength).coerceIn(0f, 1f)
             return TextMotion(it, progress, exit = true)
         }
         return null
@@ -145,6 +197,21 @@ object Animations {
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 
     const val LENGTH_US = 600_000L
+
+    /** The shortest In or Out a length can be set to (#332). */
+    const val MIN_LENGTH_US = 100_000L
+
+    // The lengths the Length menus offer: 0.1, 0.3, 0.6, 1, 1.5, 2, 3 and 5 s.
+    private val LENGTH_CHOICES_US = listOf(
+        100_000L,
+        300_000L,
+        600_000L,
+        1_000_000L,
+        1_500_000L,
+        2_000_000L,
+        3_000_000L,
+        5_000_000L,
+    )
     private const val ZOOM_FROM = 0.6f
     private const val SLIDE = 0.6f
     private const val SPIN = 180f
