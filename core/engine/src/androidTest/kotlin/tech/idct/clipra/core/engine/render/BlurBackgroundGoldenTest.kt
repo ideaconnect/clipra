@@ -256,6 +256,16 @@ class BlurBackgroundGoldenTest {
         for ((x, y) in listOf(20 to 340, 180 to 480, 340 to 630)) {
             near("the empty cell", frame.getPixel(x, y), Color.BLACK, 2)
         }
+        // The fill covers its cell, not the frame: below the picture (rows 59 to 261) the cell
+        // shows the bottom quarters, which a fill drawn over the frame and cut to the cell
+        // leaves out.
+        val quarters = render(
+            drawn(project(Background.Blur, Layout.Split2, cell = 0), 360, 640, quartered()),
+        )
+        near("the cell's fill above, left", quarters.getPixel(40, 30), RED, 12)
+        near("the cell's fill above, right", quarters.getPixel(320, 30), GREEN, 12)
+        near("the cell's fill below, left", quarters.getPixel(40, 295), BLUE, 12)
+        near("the cell's fill below, right", quarters.getPixel(320, 295), YELLOW, 12)
     }
 
     /**
