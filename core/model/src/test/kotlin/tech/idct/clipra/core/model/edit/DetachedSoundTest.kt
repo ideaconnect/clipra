@@ -4,14 +4,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tech.idct.clipra.core.model.CaptionSpec
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Layer
+import tech.idct.clipra.core.model.LinkGroup
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.Speed
+import tech.idct.clipra.core.model.Word
 import tech.idct.clipra.core.model.mediaTimeAt
 
 /** Detached sound (#41): the sound taken off a video stays in sync with it through edits. */
@@ -46,6 +49,49 @@ class DetachedSoundTest {
 
     /** "street" with its sound detached onto L2 as "sound". */
     private val detached = ExtractAudio("street", ids("sound", "g")).apply(project)
+
+    /** [text] from [fromUs] to [toUs] after its caption's start. */
+    private fun word(text: String, fromUs: Long, toUs: Long) = Word(text, fromUs, toUs)
+
+    private fun caption(id: String, startUs: Long, endUs: Long, vararg words: Word) = Clip(
+        id = id,
+        type = ClipType.Caption,
+        startUs = startUs,
+        durationUs = endUs - startUs,
+        caption = CaptionSpec(words.toList()),
+    )
+
+    // Auto captions from "sound" (Listen to: Voiceover, #331), linked to it, not to "street": L3
+    // holds cap1 (2-4 s), cap2 (4-6 s) and cap3 (6-8 s), each with one word per half.
+    private val withCaptions = detached.copy(
+        layers = detached.layers + Layer(
+            "L3",
+            clips = listOf(
+                caption(
+                    "cap1",
+                    2 * sec,
+                    4 * sec,
+                    word("a", 0, 1 * sec),
+                    word("b", 1 * sec, 2 * sec),
+                ),
+                caption(
+                    "cap2",
+                    4 * sec,
+                    6 * sec,
+                    word("c", 0, 1 * sec),
+                    word("d", 1 * sec, 2 * sec),
+                ),
+                caption(
+                    "cap3",
+                    6 * sec,
+                    8 * sec,
+                    word("e", 0, 1 * sec),
+                    word("f", 1 * sec, 2 * sec),
+                ),
+            ),
+        ),
+        links = detached.links + LinkGroup("gc", listOf("sound", "cap1", "cap2", "cap3")),
+    )
 
     private fun video(id: String, start: Long, media: MediaRef) = Clip(
         id = id,
@@ -121,6 +167,20 @@ class DetachedSoundTest {
         closed.assertInSync("street-2", "sound-2", 4 * sec)
     }
 
+    /**
+     * A caption made from the sound, not from the video, reaches "street" only through "sound":
+     * the cut must look past the split clip's own partners to find it (#331).
+     */
+    @Test
+    fun aCaptionReachedOnlyThroughTheSoundJoinsTheRightPartsOnAPlainSplit() {
+        val edited = applyAndCheckInverse(
+            SplitClip("street", 5 * sec, ids("street-2", "sound-2", "g2")),
+            withCaptions,
+        )
+        assertEquals(setOf("cap3", "sound-2"), edited.linkedPartners("street-2"))
+        assertEquals(setOf("cap1", "cap2", "street"), edited.linkedPartners("sound"))
+    }
+
     @Test
     fun trimsKeepTheSoundInSync() {
         val trimmed = applyAndCheckInverse(TrimClip("street", Edge.Start, 3 * sec))
@@ -173,6 +233,30 @@ class DetachedSoundTest {
         frozen.assertInSync("street", "sound", 3 * sec)
         frozen.assertInSync("street-2", "sound-2", 7 * sec)
         assertEquals(10 * sec, frozen.clip("outro").startUs)
+    }
+
+    /**
+     * A freeze frame cuts the sound's own captions too, not only "street" and "sound" (#331):
+     * the caption across the cut splits, the one after it waits with the moved parts, and the
+     * one before it stays where it was.
+     */
+    @Test
+    fun aFreezeFrameCutsTheSoundsOwnCaptionsToo() {
+        val frozen = applyAndCheckInverse(
+            FreezeFrame(
+                "street",
+                5 * sec,
+                1 * sec,
+                ids("street-2", "sound-2", "cap2-2", "g2", "still"),
+            ),
+            withCaptions,
+        )
+        assertEquals(2 * sec, frozen.clip("cap1").startUs)
+        assertEquals(5 * sec, frozen.clip("cap2").endUs)
+        assertEquals(6 * sec, frozen.clip("cap2-2").startUs)
+        assertEquals(7 * sec, frozen.clip("cap3").startUs)
+        assertEquals(setOf("cap2-2", "cap3", "sound-2"), frozen.linkedPartners("street-2"))
+        frozen.assertInSync("street-2", "sound-2", 7 * sec)
     }
 
     @Test

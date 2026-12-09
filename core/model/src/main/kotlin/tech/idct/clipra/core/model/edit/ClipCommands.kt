@@ -71,7 +71,9 @@ internal fun Clip.played(fromUs: Long, toUs: Long): Clip {
  * cut too; one the cut misses goes with the part it mostly plays in, so a caption after the cut
  * moves and goes with the right part (#293). The right parts get new ids (the clip's right part
  * the first one [newId] returns) and a link group of their own. A caption part left without
- * words goes.
+ * words goes. [splitTogether] does the cutting; a plain split passes it the clip and its own
+ * partners that can be split, so it still cuts only those. [FreezeFrame] passes a wider list, so
+ * a caption reached only through a detached sound is cut too (#331).
  */
 class SplitClip(
     private val clipId: String,
@@ -82,15 +84,30 @@ class SplitClip(
         val (layer, clip) = project.clipWithLayer(clipId)
         layer.requireUnlocked()
         if (!clip.canSplitAt(atUs)) throw EditRejected(EditRejected.Reason.OutOfRange)
-        val (across, missed) = project.linkedPartners(clipId)
+        val across = project.linkedPartners(clipId)
             .mapNotNull { project.findClip(it)?.second }
-            .partition { it.canSplitAt(atUs) }
+            .filter { it.canSplitAt(atUs) }
+        return splitTogether(project, listOf(clip) + across)
+    }
+
+    /**
+     * Splits every clip in [pieces] at [atUs], together, as one undo step. A partner of ANY
+     * piece that [canSplitAt] refuses goes with the part it mostly plays in (its middle at or
+     * past [atUs]) and leaves every link group that holds a piece, not only [clipId]'s own
+     * (#331): a caption reached only through a detached sound follows the sound's own partners
+     * this way, instead of only the clip that was asked to split.
+     */
+    internal fun splitTogether(project: Project, pieces: List<Clip>): Project {
+        val pieceIds = pieces.map { it.id }.toSet()
         // Mostly after the cut: its middle is there.
-        val after = missed.filter { it.startUs + it.endUs >= 2 * atUs }.map { it.id }.toSet()
+        val after = pieces.flatMap { project.linkedPartners(it.id) }
+            .mapNotNull { project.findClip(it)?.second }
+            .filter { !it.canSplitAt(atUs) && it.startUs + it.endUs >= 2 * atUs }
+            .map { it.id }.toSet()
         var edited = project
         val rightIds = mutableListOf<String>()
         val wordless = mutableSetOf<String>()
-        for (piece in listOf(clip) + across) {
+        for (piece in pieces) {
             val pieceLayer = project.clipWithLayer(piece.id).first.requireUnlocked()
             val (left, right) = piece.splitAt(atUs, newId())
             edited = edited.replaceClip(left).updateLayer(pieceLayer.id) { it.withClip(right) }
@@ -110,7 +127,7 @@ class SplitClip(
         }
         if (after.isNotEmpty()) {
             val links = edited.links.map { group ->
-                if (clipId !in group.clipIds) return@map group
+                if (group.clipIds.none { it in pieceIds }) return@map group
                 group.copy(clipIds = group.clipIds - after)
             }
             edited = edited.copy(links = links.filter { it.clipIds.size > 1 })
@@ -251,10 +268,30 @@ data class TrimClip(val clipId: String, val edge: Edge, val toUs: Long) : EditCo
 }
 
 /**
+ * [clip], then every clip chained to it through [linkedPartners] that [Clip.canSplitAt] [atUs]
+ * (#331): breadth-first, in [linkedPartners] order, so a caption reached only through a detached
+ * sound is found through the sound's own partners. [FreezeFrame] passes this to
+ * [SplitClip.splitTogether] so its cut reaches as far as a chain of partners goes.
+ */
+internal fun Project.splittableWith(clip: Clip, atUs: Long): List<Clip> {
+    val pieces = mutableListOf(clip)
+    var next = 0
+    while (next < pieces.size) {
+        for (id in linkedPartners(pieces[next].id)) {
+            val c = findClip(id)?.second ?: continue
+            if (c.canSplitAt(atUs) && pieces.none { it.id == c.id }) pieces += c
+        }
+        next++
+    }
+    return pieces
+}
+
+/**
  * Holds the frame at [atUs] for [durationUs]: cuts the clip there as [SplitClip] does (its linked
  * captions and sounds, its transcript, the way in kept on the left part and the way out on the
- * right) and inserts a still of that frame (speed 0, no way in or out), pushing the right part and
- * the rest of the layer later, with their linked partners (#306). Refused where Split is.
+ * right), including a caption reached only through a detached sound (#331), and inserts a still
+ * of that frame (speed 0, no way in or out), pushing the right part and the rest of the layer
+ * later, with their linked partners (#306). Refused where Split is.
  */
 class FreezeFrame(
     private val clipId: String,
@@ -277,7 +314,10 @@ class FreezeFrame(
         // waits.
         val sounds = project.inStep(clip).filter { it.type == ClipType.Audio }
         val layerIds = setOf(layer.id) + sounds.map { project.clipWithLayer(it.id).first.id }
-        var edited = SplitClip(clipId, atUs, newId).apply(project)
+        var edited = SplitClip(clipId, atUs, newId).splitTogether(
+            project,
+            project.splittableWith(clip, atUs),
+        )
         // The right parts and what comes after them wait, with their linked partners. Read the
         // partners after the split: the right part's link group exists only then.
         val waiting = edited.layers.filter { it.id in layerIds }
