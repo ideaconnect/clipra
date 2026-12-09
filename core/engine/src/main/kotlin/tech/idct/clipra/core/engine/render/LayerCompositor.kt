@@ -33,9 +33,9 @@ import tech.idct.clipra.core.model.Filters
 import tech.idct.clipra.core.model.HueRange
 import tech.idct.clipra.core.model.Mask
 import tech.idct.clipra.core.model.MaskShape
+import tech.idct.clipra.core.model.Point
 import tech.idct.clipra.core.model.Stabilizing
 import tech.idct.clipra.core.model.Transform
-import tech.idct.clipra.core.model.Transitions
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ceil
@@ -51,8 +51,9 @@ import tech.idct.clipra.core.model.Size as FrameSize
  * the composition) with the layers at that frame's time, L1 first: video clips come from their
  * own decoders, photos and text from bitmaps; each clip goes through its filters, is placed by
  * its transform and is blended onto the canvas with its blend mode, and transitions join clips
- * across cuts. Gaps draw nothing, so the layers below show through. [live] values, while set,
- * replace the clips' own (a gesture in progress).
+ * across cuts. Gaps draw nothing, so the layers below show through. On the Blur background
+ * (#334) the frame and each mosaic cell first fill with their lowest picture, blurred
+ * ([BlurredFill]). [live] values, while set, replace the clips' own (a gesture in progress).
  *
  * Media3's own compositor blends only with alpha, and Transformer doesn't let an app replace it,
  * so Clipra composites here (docs/spikes/engine.md).
@@ -125,6 +126,10 @@ private class LayerCompositorProgram(
     // Pairs of textures for filtering clips, by size; sizes no clip used in a frame are freed.
     private val effectTargets = HashMap<Long, Array<Target>>()
     private val effectSizesUsed = HashSet<Long>()
+
+    // Pairs of small textures the Blur background (#334) blurs in, by size, freed the same way.
+    private val fillTargets = HashMap<Long, Array<Target>>()
+    private val fillSizesUsed = HashSet<Long>()
     private val frameToleranceUs = 500_000L / timeline.frameRate
     private val flipY = FloatArray(16).apply {
         Matrix.setIdentityM(this, 0)
@@ -157,6 +162,10 @@ private class LayerCompositorProgram(
         val bg = timeline.background
         GLES20.glClearColor(Color.red(bg) / 255f, Color.green(bg) / 255f, Color.blue(bg) / 255f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        // The Blur background (#334), over the colour and under L1.
+        for (fill in BlurredFill.at(timeline, presentationTimeUs, live)) {
+            drawFill(fill, presentationTimeUs)
+        }
 
         val active = HashSet<String>()
         for (layer in timeline.layers) {
@@ -191,6 +200,10 @@ private class LayerCompositorProgram(
             effectTargets.remove(size)?.forEach { it.delete() }
         }
         effectSizesUsed.clear()
+        fillTargets.keys.filter { it !in fillSizesUsed }.forEach { size ->
+            fillTargets.remove(size)?.forEach { it.delete() }
+        }
+        fillSizesUsed.clear()
 
         val result = canvas[current]!!
         GlUtil.focusFramebufferUsingCurrentContext(output, timeline.width, timeline.height)
@@ -221,6 +234,8 @@ private class LayerCompositorProgram(
         transitionTargets = null
         effectTargets.values.forEach { pair -> pair.forEach { it.delete() } }
         effectTargets.clear()
+        fillTargets.values.forEach { pair -> pair.forEach { it.delete() } }
+        fillTargets.clear()
         lutTextures.values.forEach { GlUtil.deleteTexture(it.id) }
         lutTextures.clear()
         val programs = listOf(
@@ -248,15 +263,27 @@ private class LayerCompositorProgram(
         val unit: FloatArray,
         /** The mosaic cell (#17) the picture is cut to, or null. */
         val cell: CellRect?,
+        /** Where the picture lands in frame pixels, as `ClipGeometry.corners` orders them. */
+        val corners: List<Point>,
     )
 
-    private fun prepare(clip: RenderClip, timeUs: Long): Prepared? {
+    /**
+     * The clip's picture at [timeUs] through its look, and where it lands; null when it draws
+     * nothing. Without [withCutout] the person cutout or chroma key is left out (the Blur
+     * background, #334). When [hides] says yes to where the picture lands, null as well, before
+     * the look runs.
+     */
+    private fun prepare(
+        clip: RenderClip,
+        timeUs: Long,
+        withCutout: Boolean = true,
+        hides: ((List<Point>) -> Boolean)? = null,
+    ): Prepared? {
         val raw = clipFrame(clip, timeUs) ?: return null
         // Keyframed values at this frame (#21); a gesture in progress shows its own. The
         // animation (#33) moves and fades from there.
-        val motion = clip.motionAt(timeUs, live?.transform(clip.id) ?: clip.transformAt(timeUs))
-        val keyed = live?.opacity(clip.id) ?: clip.keyedOpacityAt(timeUs)
-        val opacity = clip.opacityAt(timeUs, keyed * motion.opacity)
+        val motion = clip.drawnMotionAt(timeUs, live)
+        val opacity = clip.drawnOpacityAt(timeUs, live, motion)
         if (opacity <= 0f) return null
         // The stack in order (#29); a disabled effect draws nothing.
         val stack = live?.effects(clip.id) ?: clip.effects
@@ -273,15 +300,10 @@ private class LayerCompositorProgram(
         // shown: a video's frames rarely fall on the project's own, as with 30.06 fps phone
         // footage in a 30 fps project, and the steadying drifted off the shake there.
         val mediaUs = raw.mediaUs ?: mediaTimeAt(clip, timeUs)
-        // The person cutout (#50) comes last, over the graded and filtered picture.
-        val cutout = clip.cutout?.let { cut ->
-            val settings = live?.cutout(clip.id) ?: cut.settings
-            // The person cutout needs its masks; a chroma key (#51) doesn't.
-            if (settings.key == null && cut.masks == null) {
-                null
-            } else {
-                Cutting(clip.id, settings, cut.masks, mediaUs)
-            }
+        // The person cutout (#50) comes last, over the graded and filtered picture. The person
+        // cutout needs its masks; a chroma key (#51) doesn't.
+        val cutout = clip.drawnCutout(live)?.takeIf { withCutout }?.let { settings ->
+            Cutting(clip.id, settings, clip.cutout?.masks, mediaUs)
         }
         // Stabilization (#54) moves the frame onto the steadied path, before everything else.
         val steady = clip.stabilized?.let { stabilized ->
@@ -291,13 +313,102 @@ private class LayerCompositorProgram(
                 raw.width.toFloat() / raw.height,
             )
         }
-        val frame = if (filters.isEmpty() && grading == null && cutout == null && steady == null) {
-            raw
+        val looks = filters.isNotEmpty() || grading != null || cutout != null || steady != null
+        // The quad has the size of what is placed: the effect texture when the picture goes
+        // through its look, the picture itself when it doesn't.
+        val (width, height) = if (looks) effectSize(raw) else raw.width to raw.height
+        val quad = quadFor(clip, motion.transform, width, height)
+        if (hides?.invoke(quad.corners) == true) return null
+        val frame = if (looks) {
+            filtered(
+                raw,
+                filters,
+                mask,
+                timeUs,
+                grading,
+                cutout,
+                steady,
+            )
         } else {
-            filtered(raw, filters, mask, timeUs, grading, cutout, steady)
+            raw
         }
-        val (position, unit) = quadFor(clip, motion.transform, frame.width, frame.height)
-        return Prepared(frame, opacity, position, unit, clip.cell)
+        return Prepared(frame, opacity, quad.position, quad.unit, clip.cell, quad.corners)
+    }
+
+    /**
+     * The Blur background of a region (#334): the clip's picture through its look without the
+     * cutout, drawn to cover a texture a quarter of the region's size on each side (centred,
+     * cropped, turned and mirrored as the clip is), blurred across and down, and drawn back up
+     * over the region at the clip's opacity times the fill's share. A clip over its fill whose
+     * picture covers its region upright hides it: then nothing is drawn, not even the look.
+     */
+    private fun drawFill(fill: Fill, timeUs: Long) {
+        val frameSize = FrameSize(timeline.width, timeline.height)
+        val cell = fill.clip.cell
+        val prepared = prepare(fill.clip, timeUs, withCutout = false) { corners ->
+            fill.overClip && ClipGeometry.covers(corners, cell, frameSize)
+        } ?: return
+        val opacity = prepared.opacity * fill.share
+        if (opacity <= 0f) return
+        // The region in GL's pixels, as inCell cuts to it (rows from the bottom).
+        val region = cell ?: CellRect(0f, 0f, 1f, 1f)
+        val left = (region.left * timeline.width).roundToInt()
+        val right = ((region.left + region.width) * timeline.width).roundToInt()
+        val bottom = ((1 - region.top - region.height) * timeline.height).roundToInt()
+        val top = ((1 - region.top) * timeline.height).roundToInt()
+        if (right <= left || top <= bottom) return
+        val small = FrameSize(
+            maxOf(2, (right - left) / FILL_SCALE),
+            maxOf(2, (top - bottom) / FILL_SCALE),
+        )
+        val corners = ClipGeometry.fillCorners(prepared.corners, small) ?: return
+        val key = small.width.toLong() shl 32 or small.height.toLong()
+        fillSizesUsed += key
+        val targets = fillTargets.getOrPut(key) {
+            Array(2) { Target.create(small.width, small.height) }
+        }
+        // The picture covering the small texture, as it is (no blending).
+        val first = targets[0]
+        GlUtil.focusFramebufferUsingCurrentContext(first.fbo, first.width, first.height)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glClearColor(0f, 0f, 0f, 0f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        val position = FloatArray(16)
+        listOf(corners[2], corners[3], corners[0], corners[1]).forEachIndexed { i, corner ->
+            position[i * 4] = corner.x / small.width * 2 - 1
+            position[i * 4 + 1] = 1 - corner.y / small.height * 2
+            position[i * 4 + 3] = 1f
+        }
+        val program = if (prepared.frame.external) externalProgram else bitmapProgram
+        drawSource(program, prepared.frame, 1f, position, prepared.unit)
+        val deviation = FILL_BLUR * minOf(small.width, small.height)
+        blur(targets[0], targets[1], deviation / 4 / small.width, 0f)
+        blur(targets[1], targets[0], 0f, deviation / 4 / small.height)
+        // Back up over the region, blended onto the canvas as drawClip blends.
+        val target = canvas[current]!!
+        GlUtil.focusFramebufferUsingCurrentContext(target.fbo, target.width, target.height)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFuncSeparate(
+            GLES20.GL_SRC_ALPHA,
+            GLES20.GL_ONE_MINUS_SRC_ALPHA,
+            GLES20.GL_ONE,
+            GLES20.GL_ONE_MINUS_SRC_ALPHA,
+        )
+        val x0 = left.toFloat() / timeline.width * 2 - 1
+        val x1 = right.toFloat() / timeline.width * 2 - 1
+        val y0 = bottom.toFloat() / timeline.height * 2 - 1
+        val y1 = top.toFloat() / timeline.height * 2 - 1
+        val area = floatArrayOf(
+            x0, y0, 0f, 1f,
+            x1, y0, 0f, 1f,
+            x0, y1, 0f, 1f,
+            x1, y1, 0f, 1f,
+        )
+        val blurred = ClipFrame(first.texture, identity, first.width, first.height, false)
+        inCell(cell) {
+            drawSource(bitmapProgram, blurred, opacity, area, FULL_UNIT)
+        }
+        GLES20.glDisable(GLES20.GL_BLEND)
     }
 
     /** Draws [prepared] alone into [target], over transparency. */
@@ -419,8 +530,7 @@ private class LayerCompositorProgram(
         ).also { transitionTargets = it }
         drawAlone(targets[0], prepare(from, timeUs))
         drawAlone(targets[1], prepare(to, timeUs))
-        val linear = (timeUs - transition.startUs).toFloat() / transition.durationUs
-        val progress = Transitions.ease(transition.easing, linear)
+        val progress = transition.progressAt(timeUs)
 
         val region = transition.region ?: RenderTransition.Region(0f, 0f, 1f, 1f)
         val clipLayer = clipTarget!!
@@ -509,6 +619,14 @@ private class LayerCompositorProgram(
     /** A LUT's slices in a grid of tiles, [columns] across and [rows] down. */
     private class LutTexture(val id: Int, val columns: Int, val rows: Int)
 
+    /** The size of the effect texture [frame] goes through its look in, at most the frame's. */
+    private fun effectSize(frame: ClipFrame): Pair<Int, Int> {
+        val longest = maxOf(timeline.width, timeline.height).toFloat()
+        val scale = minOf(1f, longest / maxOf(frame.width, frame.height))
+        return maxOf(2, (frame.width * scale).roundToInt()) to
+            maxOf(2, (frame.height * scale).roundToInt())
+    }
+
     /**
      * The clip's picture through its [grading] and [filters]: drawn upright into an effect
      * texture (no larger than the frame), graded, then one pass per filter, two for a blur. The
@@ -523,10 +641,7 @@ private class LayerCompositorProgram(
         cutout: Cutting? = null,
         steady: FloatArray? = null,
     ): ClipFrame {
-        val longest = maxOf(timeline.width, timeline.height).toFloat()
-        val scale = minOf(1f, longest / maxOf(frame.width, frame.height))
-        val width = maxOf(2, (frame.width * scale).roundToInt())
-        val height = maxOf(2, (frame.height * scale).roundToInt())
+        val (width, height) = effectSize(frame)
         val key = width.toLong() shl 32 or height.toLong()
         effectSizesUsed += key
         val targets = effectTargets.getOrPut(key) {
@@ -1076,17 +1191,21 @@ private class LayerCompositorProgram(
         }
     }
 
+    /** A clip's quad in NDC, its unit texture coordinates, and its corners in frame pixels. */
+    private class Quad(val position: FloatArray, val unit: FloatArray, val corners: List<Point>)
+
     /**
      * The clip's quad in NDC and the matching unit texture coordinates, from [ClipGeometry]. The
      * strip runs bottom-left, bottom-right, top-left, top-right of the (cropped) source; unit
      * coordinates have their origin at the source's bottom-left, as the texture matrices expect.
+     * The corners are `ClipGeometry.corners`', moved to the cell's origin in a mosaic.
      */
     private fun quadFor(
         clip: RenderClip,
         transform: Transform,
         sourceWidth: Int,
         sourceHeight: Int,
-    ): Pair<FloatArray, FloatArray> {
+    ): Quad {
         val frameSize = FrameSize(timeline.width, timeline.height)
         // In a mosaic cell (#17), the cell is the clip's frame.
         val origin = Cells.origin(frameSize, clip.cell)
@@ -1111,7 +1230,7 @@ private class LayerCompositorProgram(
             left, top, 0f, 1f,
             right, top, 0f, 1f,
         )
-        return position to unit
+        return Quad(position, unit, corners)
     }
 
     private class ClipFrame(
@@ -1144,5 +1263,17 @@ private class LayerCompositorProgram(
 
         /** The blur behind a cut-out person (#50), as a share of the picture's short side. */
         const val BEHIND_BLUR = 0.03f
+
+        /**
+         * The blur of the Blur background (#334): its deviation, as a share of the short side of
+         * the small texture it is blurred in (clipra-desktop's `FILL_BLUR`).
+         */
+        const val FILL_BLUR = 0.05f
+
+        /**
+         * The Blur background is blurred at this fraction of its region's size on each side, then
+         * drawn back up: as smooth, at a sixteenth of the work (`FILL_SCALE`).
+         */
+        const val FILL_SCALE = 4
     }
 }

@@ -20,6 +20,7 @@ import tech.idct.clipra.core.model.Speed
 import tech.idct.clipra.core.model.SpeedCurve
 import tech.idct.clipra.core.model.Stabilized
 import tech.idct.clipra.core.model.Transform
+import tech.idct.clipra.core.model.Transitions
 import tech.idct.clipra.core.model.at
 import kotlin.math.roundToLong
 
@@ -35,6 +36,12 @@ data class RenderTimeline(
     val durationUs: Long,
     val background: Int,
     val layers: List<RenderLayer>,
+    /**
+     * The Blur background (#334): the frame and each mosaic cell fill with their lowest video or
+     * photo on screen, scaled to cover them and blurred, over [background] and under L1
+     * ([BlurredFill]).
+     */
+    val blurredFill: Boolean = false,
 )
 
 /**
@@ -66,6 +73,10 @@ data class RenderTransition(
     data class Region(val left: Float, val top: Float, val width: Float, val height: Float)
 
     fun isActiveAt(timeUs: Long): Boolean = timeUs in startUs until startUs + durationUs
+
+    /** How far along it is at [timeUs], 0 to 1, eased. */
+    fun progressAt(timeUs: Long): Float =
+        Transitions.ease(easing, (timeUs - startUs).toFloat() / durationUs)
 }
 
 /**
@@ -141,6 +152,11 @@ data class RenderClip(
     val cutout: RenderCutout? = null,
     /** Stabilization (#54): each frame's correction by media time, and the clip's zoom. */
     val stabilized: Stabilized? = null,
+    /**
+     * Whether its picture fills the Blur background (#334): videos and photos do; text, text
+     * cards (pictures too), captions, adjustment clips and sound don't.
+     */
+    val fills: Boolean = false,
 ) {
     val endUs: Long get() = startUs + durationUs
 

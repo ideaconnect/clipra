@@ -7,9 +7,9 @@ Runs what docs/release/performance.md describes, one device at a time:
   start. On a phone the editor must find the Budget project (budgetProject=required), and the
   report names the project it measured (#241);
 - BudgetTest, TranscriberTest and VoiceCleanupTest (core:engine): preview, export, the preview
-  and export with a reversed layer (#229), the person cutout's preview (#49), Whisper base and
-  DeepFilterNet 3, with the peak memory of the test process and the thermal status before and
-  after.
+  and export with a reversed layer (#229), the person cutout's preview (#49), the Blur
+  background's preview (#334), Whisper base and DeepFilterNet 3, with the peak memory of the
+  test process and the thermal status before and after.
 
 The report goes to build/perf/<model>-<date>.md: the device row, the commit, and every budget
 with its measurement and whether it holds, ready to paste into #77. --clip pushes a minute of
@@ -74,6 +74,9 @@ EXPORT_TARGET = f'under {EXPORT_S} s'
 # How BudgetTest's cutout test names its cases (#49): the clip uncut, measured first and not
 # judged, then cut out over the layer below and with the background blurred.
 CUTOUT_CASES = ('off', 'with the layer below', 'with the background blurred')
+# How BudgetTest's Blur background test names its cases (#334): the clip placed whole on Black,
+# measured first and not judged, then on Blur with its blurred fill.
+BLUR_CASES = ('on Black', 'on Blur')
 
 
 # Looked up on first use, so the tests can import this file on a machine without adb.
@@ -242,8 +245,9 @@ def engine_numbers(logs):
     The reversed layer (#229) gives its preview from the copies (as the preview: the lowest of
     its runs; builds before #270 logged one run), the same layers forwards (fps, pace; not
     judged) and its export (seconds, pace). The person cutout (#49) gives the lowest run of each
-    of CUTOUT_CASES (fps, pace, runs). Their lines start with 'reversed' and 'cutout', so none of
-    them counts for the three layers' preview or export."""
+    of CUTOUT_CASES (fps, pace, runs), and the Blur background (#334) of each of BLUR_CASES.
+    Their lines start with 'reversed', 'cutout' and 'blurred fill', so none of them counts for
+    the three layers' preview or export."""
     runs = [(number(fps), number(pace)) for fps, pace in
             re.findall(rf'preview (?:(?!lowest)[^:\n])*: {NUMBER} fps shown, {NUMBER}x real time',
                        logs)]
@@ -265,6 +269,12 @@ def engine_numbers(logs):
                            rf'{NUMBER} fps \({NUMBER}x real time\)', logs)
         cutout[case] = ((number(lowest.group(2)), number(lowest.group(3)),
                          int(lowest.group(1))) if lowest else None)
+    blur = {}
+    for case in BLUR_CASES:
+        lowest = re.search(rf'blurred fill {case}, lowest of (\d+) runs: '
+                           rf'{NUMBER} fps \({NUMBER}x real time\)', logs)
+        blur[case] = ((number(lowest.group(2)), number(lowest.group(3)),
+                       int(lowest.group(1))) if lowest else None)
     return {
         'preview': (min(f for f, _ in runs), min(p for _, p in runs),
                     [f for f, _ in runs]) if runs else None,
@@ -278,6 +288,7 @@ def engine_numbers(logs):
         'reversed export': (number(reversed_export.group(1)),
                             number(reversed_export.group(2))) if reversed_export else None,
         'cutout': cutout,
+        'blur': blur,
     }
 
 
@@ -326,6 +337,21 @@ def reversed_and_cutout_rows(engine):
                 measured += f'; uncut {uncut[0]:.1f} fps'
         rows.append((name, PREVIEW_TARGET, measured, verdict(lowest, preview_holds)))
     return rows
+
+
+def blur_background_row(engine):
+    """The Blur background's row (#334), judged as BudgetTest judges it with budgets=check: the
+    lowest run on Blur. Beside it, not judged: the same clip on Black, measured first in the same
+    run, so a miss shows whether the blurred fill caused it or the preview was slow anyway."""
+    blur = engine['blur']
+    lowest, black = blur.get('on Blur'), blur.get('on Black')
+    measured = None
+    if lowest:
+        measured = f'{lowest[0]:.1f} fps, {lowest[1]:.2f}x (lowest of {lowest[2]} runs)'
+        if black:
+            measured += f'; on Black {black[0]:.1f} fps'
+    return ('Blur background, 1080p clip placed whole in 9:16 (#334)', PREVIEW_TARGET, measured,
+            verdict(lowest, preview_holds))
 
 
 def editor_project(log):
@@ -435,6 +461,7 @@ def main():
          f'{export[0]:.1f} s ({export[1]:.2f}x real time)' if export else None,
          verdict(export, lambda v: v[0] < EXPORT_S)),
         *reversed_and_cutout_rows(engine),
+        blur_background_row(engine),
         ('Whisper base, 42 s of speech', 'under 20 s',
          f'{whisper:.1f} s' if whisper is not None else None,
          verdict(whisper, lambda v: v < 20)),

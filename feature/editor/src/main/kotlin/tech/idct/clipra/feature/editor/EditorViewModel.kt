@@ -52,6 +52,7 @@ import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.ColorGrade
 import tech.idct.clipra.core.model.ColorStats
 import tech.idct.clipra.core.model.Easing
+import tech.idct.clipra.core.model.Keyframed
 import tech.idct.clipra.core.model.LoudnessTargets
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
@@ -576,12 +577,15 @@ class EditorViewModel @Inject constructor(
             MediaKind.Audio -> ClipType.Audio
         }
         val outPoint = if (asset.kind == MediaKind.Photo) 0 else duration
+        // Whole on a Blur project, so the blurred fill shows around it (#334).
+        val fit = project.format.background.fitFor(asset.kind)
         val clip = Clip(
             randomId(),
             type,
             state.value.playheadUs,
             duration,
             MediaRef(asset.id, 0, outPoint),
+            transform = Keyframed(Transform(fit = fit)),
         )
         val free = project.layers.firstOrNull { layer ->
             !layer.locked && layer.clips.none { it.startUs < clip.endUs && clip.startUs < it.endUs }
@@ -979,8 +983,17 @@ class EditorViewModel @Inject constructor(
             val clip = Clip(randomId(), type, start, duration, MediaRef(asset.id, 0, outPoint))
             return AddSound(clip).apply(withAsset)
         }
-        // After the main layer's clips, or into the next empty mosaic cell (#17).
-        val clip = Clip(randomId(), type, 0, duration, MediaRef(asset.id, 0, outPoint))
+        // After the main layer's clips, or into the next empty mosaic cell (#17); whole on a Blur
+        // project, so the blurred fill shows around it (#334).
+        val fit = project.format.background.fitFor(asset.kind)
+        val clip = Clip(
+            randomId(),
+            type,
+            0,
+            duration,
+            MediaRef(asset.id, 0, outPoint),
+            transform = Keyframed(Transform(fit = fit)),
+        )
         return AddToMosaic(clip, randomId()).apply(withAsset)
     }
 

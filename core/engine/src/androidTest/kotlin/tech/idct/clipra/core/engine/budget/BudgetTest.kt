@@ -27,12 +27,14 @@ import tech.idct.clipra.core.engine.render.CanvasClips
 import tech.idct.clipra.core.engine.render.LayerCompositor
 import tech.idct.clipra.core.engine.render.PauseGate
 import tech.idct.clipra.core.model.AspectRatio
+import tech.idct.clipra.core.model.Background
 import tech.idct.clipra.core.model.Behind
 import tech.idct.clipra.core.model.BlendMode
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Cutout
 import tech.idct.clipra.core.model.Effect
+import tech.idct.clipra.core.model.Fit
 import tech.idct.clipra.core.model.Format
 import tech.idct.clipra.core.model.Keyframed
 import tech.idct.clipra.core.model.Layer
@@ -71,6 +73,9 @@ import kotlin.math.roundToInt
  *
  * The person cutout (#49) has to preview in real time as well: a 1080p clip cut out over the
  * layer below, and with the background blurred. Its lines start with `cutout`, the same way.
+ *
+ * So does the Blur background (#334): a 1080p clip placed whole in a 9:16 project, its blurred
+ * fill drawn above and below it. Its lines start with `blurred fill`.
  */
 @RunWith(AndroidJUnit4::class)
 class BudgetTest {
@@ -288,6 +293,48 @@ class BudgetTest {
         if (check) assertTrue(missed.joinToString("; "), missed.isEmpty())
     }
 
+    /**
+     * The Blur background's criterion (#334): a 1080p 16:9 clip placed whole (Fit) in a 9:16
+     * project previews in real time, its blurred fill drawn above and below it on every frame,
+     * judged on the lowest of [PREVIEW_RUNS] runs. In 16:9 the clip would cover the frame and its
+     * fill would not be drawn at all. The same project on Black is measured first, in the same
+     * warmth, and not judged, so a miss shows whether the fill or the rest of the preview caused
+     * it. Its lines start with `blurred fill`, so budgets.py gives them a row of their own.
+     */
+    @Test
+    fun previewsTheBlurBackgroundInRealTime() = runBlocking {
+        val black = placedWhole(Background.Black)
+        makeProxies(black)
+        makeSounds(black)
+        var lowest = 0.0 to 0.0
+        for (background in listOf(Background.Black, Background.Blur)) {
+            val project = black.copy(format = black.format.copy(background = background))
+            val runs = (1..PREVIEW_RUNS).map { run ->
+                preview(project).also {
+                    Log.i(
+                        TAG,
+                        "blurred fill on $background, run $run of $PREVIEW_RUNS: " +
+                            "%.1f fps (%.2fx real time); ".format(Locale.ROOT, it.fps, it.pace) +
+                            "%.1f canvases drawn a second, a draw %.1f ms on average, %.1f ms P90"
+                                .format(Locale.ROOT, it.drawn, it.drawMeanMs, it.drawP90Ms),
+                    )
+                }
+            }
+            lowest = runs.minOf { it.fps } to runs.minOf { it.pace }
+            Log.i(
+                TAG,
+                "blurred fill on $background, lowest of ${runs.size} runs: " +
+                    "%.1f fps (%.2fx real time)".format(Locale.ROOT, lowest.first, lowest.second),
+            )
+        }
+        // The last measured is Blur's.
+        val (fps, pace) = lowest
+        if (check) {
+            assertTrue("preview at ${pace}x real time", pace >= MIN_PACE)
+            assertTrue("preview at $fps fps", fps >= MIN_FPS)
+        }
+    }
+
     private fun log(how: String, played: Played) = Log.i(
         TAG,
         "reversed picture in picture, preview $how: " +
@@ -463,6 +510,21 @@ class BudgetTest {
         val cutout = behind?.let { Cutout(behind = it) }
         val cut = top.copy(clips = top.clips.map { it.copy(cutout = cutout) })
         return project.copy(layers = project.layers.dropLast(1) + cut)
+    }
+
+    /**
+     * One layer in 9:16 FHD on [background]: a 1080p 16:9 clip placed whole (Fit), as a Blur
+     * project places it (#334), so the fill shows above and below it.
+     */
+    private fun placedWhole(background: Background): Project {
+        val clip = footage() ?: asset("spike/red.mp4")
+        return Project(
+            id = "budget-blur",
+            name = "Budget",
+            format = Format(background = background),
+            media = listOf(clip),
+            layers = listOf(layer("L1", clip, Transform(fit = Fit.Fit), Speed())),
+        )
     }
 
     /**
