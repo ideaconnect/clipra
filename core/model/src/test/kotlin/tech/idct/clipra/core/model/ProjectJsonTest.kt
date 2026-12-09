@@ -143,6 +143,35 @@ class ProjectJsonTest {
     }
 
     @Test
+    fun animationLengthsAreWrittenOnlyWhenSet() {
+        // As the desktop writes them (#332): left out when not set.
+        val fadeIn = project.copy(
+            layers = project.layers.map { layer ->
+                layer.copy(
+                    clips = layer.clips.map {
+                        if (it.id == "t1") it.copy(animation = Animation(enter = "fade")) else it
+                    },
+                )
+            },
+        )
+        val plain = projectJson.encode(fadeIn)
+        assertTrue(plain.contains("\"animation\":{\"enter\":\"fade\"}"))
+        assertFalse(plain.contains("enterUs"))
+        assertFalse(plain.contains("exitUs"))
+
+        val desktop = plain.replace(
+            "\"animation\":{\"enter\":\"fade\"}",
+            "\"animation\":{\"enter\":\"fade\",\"enterUs\":1500000,\"exitUs\":300000}",
+        )
+        val read = projectJson.decode(desktop)
+        assertEquals(
+            Animation(enter = "fade", enterUs = 1_500_000, exitUs = 300_000),
+            read.findClip("t1")!!.second.animation,
+        )
+        assertEquals(desktop, projectJson.encode(read))
+    }
+
+    @Test
     fun migrationsRunInOrderUpToTheCurrentVersion() {
         // Version 1 named the project "title"; version 2 calls it "name" (a test-only schema).
         val renameTitle = ProjectJson.Migration { document ->

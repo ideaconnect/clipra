@@ -262,7 +262,9 @@ object ProjectRender {
         val spec = clip.text ?: return listOf(still)
         val animation = clip.animation ?: return listOf(still)
         val card = clip.type == ClipType.TextCard
-        val length = Animations.lengthUs(clip.durationUs)
+        // In and Out each last their own length (#332).
+        val enterLength = Animations.enterLengthUs(animation, clip.durationUs)
+        val exitLength = Animations.exitLengthUs(animation, clip.durationUs)
         // As large as the still text is drawn (larger when scaled up).
         val drawn = (still.source as? RenderSource.Image)?.bitmap
         val factor = drawn?.let { it.width.toFloat() / width } ?: 1f
@@ -299,8 +301,14 @@ object ProjectRender {
                 )
             }
         }
-        val enterEnd = if (animation.enter != null) length else 0L
-        val exitStart = if (animation.exit != null) clip.durationUs - length else clip.durationUs
+        val enterEnd = if (animation.enter != null) enterLength else 0L
+        val exitStart = if (animation.exit !=
+            null
+        ) {
+            clip.durationUs - exitLength
+        } else {
+            clip.durationUs
+        }
         return buildList {
             if (enterEnd > 0) addAll(pieces(0, enterEnd, "in"))
             if (exitStart > enterEnd) {

@@ -118,4 +118,125 @@ class AnimationsTest {
             split.findClip("v2")!!.second.animation,
         )
     }
+
+    // In and Out lengths (#332), ported from the desktop's tests/animations.rs.
+
+    @Test
+    fun withNoLengthSetInAndOutLastAsBefore() {
+        val fade = Animation(enter = "fade", exit = "fade")
+        assertEquals(600_000L, Animations.enterLengthUs(fade, 10 * sec))
+        assertEquals(500_000L, Animations.exitLengthUs(fade, sec))
+    }
+
+    @Test
+    fun aSetLengthLastsAtLeastATenthOfASecond() {
+        val blink = Animation(enter = "fade", exit = "fade", exitUs = 10_000)
+        assertEquals(100_000L, Animations.exitLengthUs(blink, 10 * sec))
+    }
+
+    @Test
+    fun goingBothWaysEachLastsAtMostHalfTheClip() {
+        val fade = Animation(enter = "fade", exit = "fade", enterUs = 2 * sec)
+        assertEquals(1_500_000L, Animations.enterLengthUs(fade, 3 * sec))
+    }
+
+    @Test
+    fun goingOneWayAnAnimationCanTakeTheWholeClip() {
+        val slowIn = Animation(enter = "fade", enterUs = 5 * sec)
+        assertEquals(4 * sec, Animations.enterLengthUs(slowIn, 4 * sec))
+        assertEquals(0.5f, motion(slowIn, 2 * sec, 4 * sec).opacity, 1e-5f)
+    }
+
+    @Test
+    fun clipsComeInAndGoOutOverTheLengthsSet() {
+        val fade = Animation(enter = "fade", exit = "fade", enterUs = 2 * sec, exitUs = sec)
+        assertEquals(2 * sec, Animations.enterLengthUs(fade, 10 * sec))
+        assertEquals(sec, Animations.exitLengthUs(fade, 10 * sec))
+        // Halfway through a 2 s fade in, and through a 1 s fade out.
+        assertEquals(0.5f, motion(fade, sec, 10 * sec).opacity, 1e-5f)
+        assertEquals(1f, motion(fade, 2 * sec, 10 * sec).opacity, 1e-5f)
+        assertEquals(1f, motion(fade, 9 * sec, 10 * sec).opacity, 1e-5f)
+        assertEquals(0.5f, motion(fade, 9_500_000, 10 * sec).opacity, 1e-5f)
+    }
+
+    @Test
+    fun textMovesOverTheLengthsSet() {
+        val typed = Animation(enter = "typewriter", exit = "fade", enterUs = 2 * sec)
+        assertEquals(
+            Animations.TextMotion("typewriter", 0.5f, exit = false),
+            Animations.textMotion(typed, sec, 10 * sec),
+        )
+        // Out has no length set: the default 0.6 s.
+        assertEquals(
+            Animations.TextMotion("fade", 0.5f, exit = true),
+            Animations.textMotion(typed, 9_700_000, 10 * sec),
+        )
+    }
+
+    @Test
+    fun aLengthIsStoredHeldToWhatTheClipHasRoomFor() {
+        val fade = Animation(enter = "fade", exit = "fade")
+        val longer = Animations.withLength(fade, out = false, 3 * sec, 10 * sec)
+        assertEquals(3 * sec, longer.enterUs)
+        assertNull(longer.exitUs)
+        // In is picked, though with no length of its own, so Out has half the clip.
+        assertEquals(5 * sec, Animations.withLength(fade, out = true, 8 * sec, 10 * sec).exitUs)
+        assertEquals(100_000L, Animations.withLength(fade, out = true, 0, 10 * sec).exitUs)
+        // On a one-frame clip the room wins over the floor.
+        val oneFrame = Animations.withLength(Animation(enter = "fade"), out = false, sec, 33_334)
+        assertEquals(33_334L, oneFrame.enterUs)
+    }
+
+    @Test
+    fun theLengthMenuOffersWhatFitsTheRoom() {
+        val all = listOf(1L, 3L, 6L, 10L, 15L, 20L, 30L, 50L).map { it * sec / 10 }
+        val zoom = Animation(enter = "zoom_in", loop = "ken_burns")
+        // Going one way, In has the whole 9.2 s clip.
+        assertEquals(all, Animations.lengthChoices(zoom, out = false, 9_200_000))
+        // With Out picked it has half, 4.6 s: no 5 s.
+        assertEquals(
+            all.dropLast(1),
+            Animations.lengthChoices(zoom.copy(exit = "fade"), out = false, 9_200_000),
+        )
+        // Out with In picked on a 2 s clip: up to half, 1 s included.
+        assertEquals(
+            all.take(4),
+            Animations.lengthChoices(zoom.copy(exit = "fade"), out = true, 2 * sec),
+        )
+        // Half of 0.15 s is too short for any.
+        val fade = Animation(enter = "fade", exit = "fade")
+        assertEquals(emptyList<Long>(), Animations.lengthChoices(fade, out = true, 150_000))
+    }
+
+    @Test
+    fun splitKeepsTheLengthOfTheEndEachPartKeeps() {
+        val lengths = Animation(enter = "fade", exit = "zoom_out", enterUs = sec, exitUs = 2 * sec)
+        val clip = Clip("v", ClipType.Video, 0, 4 * sec, MediaRef("v", 0, 4 * sec))
+        val project = Project(
+            id = "p",
+            name = "Lengths",
+            layers = listOf(Layer("L1", clips = listOf(clip.copy(animation = lengths)))),
+        )
+        val split = SplitClip("v", 2 * sec) { "v2" }.apply(project)
+        assertEquals(
+            Animation(enter = "fade", enterUs = sec),
+            split.findClip("v")!!.second.animation,
+        )
+        assertEquals(
+            Animation(exit = "zoom_out", exitUs = 2 * sec),
+            split.findClip("v2")!!.second.animation,
+        )
+    }
+
+    @Test
+    fun lengthsAloneAnimateNothing() {
+        val clip = Clip("v", ClipType.Video, 0, 4 * sec, MediaRef("v", 0, 4 * sec))
+        val project = Project(
+            id = "p",
+            name = "Lengths",
+            layers = listOf(Layer("L1", clips = listOf(clip))),
+        )
+        val set = SetAnimation("v", Animation(enterUs = 2 * sec)).apply(project)
+        assertNull(set.findClip("v")!!.second.animation)
+    }
 }

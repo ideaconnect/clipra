@@ -321,13 +321,21 @@ object TextEffects {
 @Serializable
 enum class TextAlign { Start, Center, End }
 
-/** A clip's animations in, out and in a loop (#33), by id from `Animations`; null for none. */
+/**
+ * A clip's animations in, out and in a loop (#33), by id from `Animations`; null for none.
+ * [enterUs] and [exitUs] are how long In and Out last when a length is set (#332, the desktop's
+ * fields of the same names); null plays the default length (`Animations.enterLengthUs`,
+ * `Animations.exitLengthUs`) and is not written.
+ */
 @Serializable
 data class Animation(
     val enter: String? = null,
     val exit: String? = null,
     val loop: String? = null,
+    val enterUs: Long? = null,
+    val exitUs: Long? = null,
 ) {
+    /** No animation in, out or in a loop: lengths alone animate nothing. */
     val isEmpty: Boolean get() = enter == null && exit == null && loop == null
 }
 

@@ -475,6 +475,30 @@ class ClipCommandsTest {
 
         val noLoop = freezeTalk().apply(animated(Animation(enter = "fade", exit = "zoom_out")))
         assertNull(noLoop.clip("still").animation)
+
+        // The lengths of In and Out (#332) go with them; only a loop keeps the still's animation,
+        // so this is where a still that kept them would show.
+        val lengths = applyAndCheckInverse(
+            freezeTalk(),
+            on = animated(
+                Animation(
+                    enter = "fade",
+                    exit = "zoom_out",
+                    loop = "ken_burns",
+                    enterUs = 400_000,
+                    exitUs = 300_000,
+                ),
+            ),
+        )
+        assertEquals(
+            Animation(enter = "fade", loop = "ken_burns", enterUs = 400_000),
+            lengths.clip("talk").animation,
+        )
+        assertEquals(
+            Animation(exit = "zoom_out", loop = "ken_burns", exitUs = 300_000),
+            lengths.clip("talk-2").animation,
+        )
+        assertEquals(Animation(loop = "ken_burns"), lengths.clip("still").animation)
     }
 
     @Test
