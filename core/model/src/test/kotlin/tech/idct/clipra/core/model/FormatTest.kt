@@ -65,4 +65,20 @@ class FormatTest {
             assertEquals("$colour photo", Fit.Fill, colour.fitFor(MediaKind.Photo))
         }
     }
+
+    /**
+     * Rounded up (#342): rounded down, a step of [FrameRate.Fps30] from a clip's edge would land
+     * 1 µs short of [tech.idct.clipra.core.model.edit.MIN_CLIP_US].
+     */
+    @Test
+    fun frameUsRoundsUpSoAStepNeverFallsShortOfAFrame() {
+        val expected = mapOf(
+            FrameRate.Fps24 to 41_667L,
+            FrameRate.Fps25 to 40_000L,
+            FrameRate.Fps30 to 33_334L,
+            FrameRate.Fps50 to 20_000L,
+            FrameRate.Fps60 to 16_667L,
+        )
+        assertEquals(expected, FrameRate.entries.associateWith { it.frameUs })
+    }
 }
