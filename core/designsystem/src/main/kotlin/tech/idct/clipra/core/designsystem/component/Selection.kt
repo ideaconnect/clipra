@@ -6,10 +6,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -201,7 +204,7 @@ fun ChoiceCard(
                     text = subtitle,
                     style = if (compact) type.toolLabel else type.label,
                     color = if (enabled) colors.textSecondary else colors.textDisabled,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -476,20 +479,23 @@ internal fun SelectionSample() {
             style = SegmentedStyle.Tabs,
             modifier = Modifier.fillMaxWidth(),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             ChoiceCard(
                 title = "H.264",
                 subtitle = "Plays everywhere",
                 selected = true,
                 onClick = {},
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
             ChoiceCard(
                 title = "HEVC",
                 subtitle = "Smaller files",
                 selected = false,
                 onClick = {},
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
             ChoiceCard(
                 title = "AV1",
@@ -497,7 +503,7 @@ internal fun SelectionSample() {
                 selected = false,
                 enabled = false,
                 onClick = {},
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
         }
         ChoiceCard(

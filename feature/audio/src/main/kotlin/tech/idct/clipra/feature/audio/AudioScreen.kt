@@ -7,8 +7,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -308,6 +310,7 @@ private fun VoiceCleanupCard(
         Row(
             modifier = Modifier
                 .alpha(if (on) 1f else 0.4f)
+                .height(IntrinsicSize.Min)
                 .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -318,6 +321,7 @@ private fun VoiceCleanupCard(
                 onClick = { actions.onEngine(VoiceEngine.DeepFilterNet) },
                 modifier = Modifier
                     .weight(1f)
+                    .fillMaxHeight()
                     .testTag("audio-engine-dfn"),
             )
             ChoiceCard(
@@ -327,6 +331,7 @@ private fun VoiceCleanupCard(
                 onClick = { actions.onEngine(VoiceEngine.RNNoise) },
                 modifier = Modifier
                     .weight(1f)
+                    .fillMaxHeight()
                     .testTag("audio-engine-rnnoise"),
             )
         }
@@ -702,6 +707,7 @@ private fun NormalizeCard(
         Row(
             modifier = Modifier
                 .alpha(if (target != null) 1f else 0.4f)
+                .height(IntrinsicSize.Min)
                 .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -720,6 +726,7 @@ private fun NormalizeCard(
                     centered = true,
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .testTag("audio-target$lufs"),
                 )
             }

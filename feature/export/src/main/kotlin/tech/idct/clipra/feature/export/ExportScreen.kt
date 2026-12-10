@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -152,7 +155,10 @@ internal fun ExportOptions(
         )
     }
     Section(stringResource(R.string.export_codec)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             VideoCodec.entries.forEach { codec ->
                 val available = codec in support.codecs
                 val note = codec.noteRes(available)
@@ -165,6 +171,7 @@ internal fun ExportOptions(
                     compact = true,
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .testTag("codec:${codec.name}"),
                 )
             }
@@ -366,8 +373,9 @@ internal fun Estimate(
                     color = colors.textPrimary,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.weight(1f).testTag("estimate"),
+                    modifier = Modifier.padding(end = 8.dp).testTag("estimate"),
                 )
+                Spacer(Modifier.weight(1f))
                 Text(
                     text = stringResource(
                         R.string.export_rate,
