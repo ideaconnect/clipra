@@ -88,8 +88,8 @@ class AddSound(private val clip: Clip, private val newLayerId: () -> String = ::
 
 /**
  * Moves a clip in time and, optionally, to another layer: a higher layer makes it cover what's
- * below. Dropping it above the top layer ([LayerTarget.NewOnTop]) creates a layer. Linked clips
- * move by the same time.
+ * below. Dropping it above the top layer ([LayerTarget.NewOnTop]) creates a layer. Everything
+ * linked to it, as far as the links reach, moves by the same time (#352).
  */
 data class MoveClip(val clipId: String, val startUs: Long, val target: LayerTarget? = null) :
     EditCommand {
@@ -102,8 +102,9 @@ data class MoveClip(val clipId: String, val startUs: Long, val target: LayerTarg
         val removed = withLayer.updateLayer(from.id) { layer ->
             layer.copy(clips = layer.clips.filter { it.id != clipId })
         }
-        // Linked partners (a caption, detached sound) keep their layers and follow in time.
+        // The linked chain (a caption, detached sound, and anything linked to them) keeps its
+        // layers and follows in time.
         return removed.updateLayer(toLayerId) { it.withClip(moved) }
-            .shiftClips(project.linkedPartners(clipId), startUs - clip.startUs)
+            .shiftClips(project.linkedChain(clipId), startUs - clip.startUs)
     }
 }

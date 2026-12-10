@@ -13,11 +13,26 @@ fun Project.linkedPartners(clipId: String): Set<String> =
     links.filter { clipId in it.clipIds }.flatMap { it.clipIds }.toSet() - clipId
 
 /**
- * The clips that go with [clip] when it is deleted: its linked partners, or none for a caption,
- * which goes alone (#179). Copy and Cut take the same clips along (#340).
+ * Every clip reached from [clipId] through [linkedPartners], chained as far as the links go,
+ * without [clipId] itself (#352): a caption linked to a detached sound, not to its video, is
+ * reached through the sound's own partners.
+ */
+fun Project.linkedChain(clipId: String): Set<String> {
+    val seen = mutableSetOf(clipId)
+    val queue = ArrayDeque(listOf(clipId))
+    while (queue.isNotEmpty()) {
+        for (id in linkedPartners(queue.removeFirst())) if (seen.add(id)) queue += id
+    }
+    return seen - clipId
+}
+
+/**
+ * The clips that go with [clip] when it is deleted: everything linked to it, as far as the
+ * links reach, or none for a caption, which goes alone (#179). Copy and Cut take the same clips
+ * along (#340, #352).
  */
 internal fun Project.takenAlong(clip: Clip): Set<String> =
-    if (clip.type == ClipType.Caption) emptySet() else linkedPartners(clip.id)
+    if (clip.type == ClipType.Caption) emptySet() else linkedChain(clip.id)
 
 /**
  * [clip]'s detached sound, or the video a detached sound came from (#41): linked partners of

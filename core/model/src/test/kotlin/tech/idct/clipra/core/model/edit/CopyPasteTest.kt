@@ -332,14 +332,20 @@ class CopyPasteTest {
 
     /**
      * The copied clip's copy gets the first new id, so the editor can select it, even when a
-     * partner on a lower layer comes first.
+     * partner on a lower layer comes first. With the chain (#352), copying the sound from a
+     * project whose captions are linked to the video copies the video and its captions too, as
+     * Delete would take them along.
      */
     @Test
     fun theCopiedClipsCopyGetsTheFirstId() {
         val copied = CopiedClips.of(detached, "sound")
-        assertEquals(listOf("street", "sound"), copied.clips.map { it.second.id })
+        assertEquals(listOf("street", "sound", "cap1", "cap2"), copied.clips.map { it.second.id })
 
-        val pasted = PasteClips(copied, 12 * sec, ids("sound'", "street'", "g'")).apply(detached)
+        val pasted = PasteClips(
+            copied,
+            12 * sec,
+            ids("sound'", "street'", "cap1'", "cap2'", "g'", "gc'"),
+        ).apply(detached)
         assertEquals(ClipType.Audio, pasted.clip("sound'").type)
         assertEquals("L2", pasted.layerOf("sound'"))
         assertEquals(ClipType.Video, pasted.clip("street'").type)

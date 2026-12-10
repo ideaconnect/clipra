@@ -125,6 +125,60 @@ class DetachedSoundTest {
         return edited
     }
 
+    // The mirror of withCaptions: the captions are linked to "street" directly (as Auto captions
+    // from the video would be), and the sound is detached afterwards, so "street" reaches them
+    // both directly and through "sound" (#352).
+    private val mirrorCaptions = ExtractAudio("street", ids("sound", "g")).apply(
+        project.copy(
+            layers = project.layers + Layer(
+                "L3",
+                clips = listOf(
+                    caption(
+                        "cap1",
+                        2 * sec,
+                        4 * sec,
+                        word("a", 0, 1 * sec),
+                        word(
+                            "b",
+                            1 * sec,
+                            2 * sec,
+                        ),
+                    ),
+                    caption(
+                        "cap2",
+                        4 * sec,
+                        6 * sec,
+                        word("c", 0, 1 * sec),
+                        word(
+                            "d",
+                            1 * sec,
+                            2 * sec,
+                        ),
+                    ),
+                    caption(
+                        "cap3",
+                        6 * sec,
+                        8 * sec,
+                        word("e", 0, 1 * sec),
+                        word(
+                            "f",
+                            1 * sec,
+                            2 * sec,
+                        ),
+                    ),
+                ),
+            ),
+            links = project.links + LinkGroup("gc", listOf("street", "cap1", "cap2", "cap3")),
+        ),
+    )
+
+    /** Every caption word's absolute start on the timeline, by its text. */
+    private fun Project.wordStarts(): Map<String, Long> = layers.flatMap { it.clips }
+        .flatMap { clip ->
+            clip.caption?.words.orEmpty().map { it.text to clip.startUs + it.startUs }
+        }
+        .toMap()
+
     /** At [atUs] on the timeline, the picture and the sound play the same moment of the media. */
     private fun Project.assertInSync(videoId: String, soundId: String, atUs: Long) {
         val video = clip(videoId)
@@ -291,5 +345,169 @@ class DetachedSoundTest {
         val locked = SetLayerLocked("L2", true).apply(added)
         val skipped = AddSound(voice.copy(id = "later", startUs = 9 * sec), ids("L4")).apply(locked)
         assertEquals("L3", skipped.layerOf("later"))
+    }
+
+    // Captions made from a detached sound are linked to the sound, not to the video, so a
+    // command that only carried a clip's direct partners along left them behind (#352). These
+    // check that every command reaches the whole chain: the video, through the sound, to its
+    // captions.
+
+    @Test
+    fun movingTheVideoTakesTheSoundsCaptionsAlong() {
+        val moved = applyAndCheckInverse(MoveClip("street", 3 * sec), withCaptions)
+        assertEquals(
+            mapOf(
+                "a" to 3 * sec,
+                "b" to 4 * sec,
+                "c" to 5 * sec,
+                "d" to 6 * sec,
+                "e" to 7 * sec,
+                "f" to 8 * sec,
+            ),
+            moved.wordStarts(),
+        )
+    }
+
+    @Test
+    fun rippleDeletingAnEarlierClipTakesTheSoundsCaptionsAlong() {
+        val edited = applyAndCheckInverse(DeleteClip("intro"), withCaptions.without("song"))
+        assertEquals(
+            mapOf(
+                "a" to 0L,
+                "b" to 1 * sec,
+                "c" to 2 * sec,
+                "d" to 3 * sec,
+                "e" to 4 * sec,
+                "f" to 5 * sec,
+            ),
+            edited.wordStarts(),
+        )
+    }
+
+    @Test
+    fun deletingTheVideoDeletesTheSoundsCaptionsToo() {
+        val edited = applyAndCheckInverse(DeleteClip("street"), withCaptions)
+        assertTrue(edited.layers.flatMap { it.clips }.none { it.type == ClipType.Caption })
+        assertTrue(edited.links.isEmpty())
+    }
+
+    @Test
+    fun cutLeftSplitsTheSoundsCaptionsAtTheCutToo() {
+        val cutLeft = applyAndCheckInverse(
+            CutClip(
+                "street",
+                5 * sec,
+                Edge.Start,
+                newId = ids("street-2", "sound-2", "cap2-2", "g2"),
+            ),
+            withCaptions,
+        )
+        assertEquals(mapOf("d" to 2 * sec, "e" to 3 * sec, "f" to 4 * sec), cutLeft.wordStarts())
+    }
+
+    @Test
+    fun cutRightSplitsTheSoundsCaptionsAtTheCutToo() {
+        val cutRight = applyAndCheckInverse(
+            CutClip(
+                "street",
+                5 * sec,
+                Edge.End,
+                newId = ids("street-2", "sound-2", "cap2-2", "g2"),
+            ),
+            withCaptions,
+        )
+        assertEquals(mapOf("a" to 2 * sec, "b" to 3 * sec, "c" to 4 * sec), cutRight.wordStarts())
+    }
+
+    @Test
+    fun aSpeedChangeRipplesTheSoundsCaptionsToo() {
+        val fast = applyAndCheckInverse(
+            SetSpeed("intro", Speed(rate = 2.0)),
+            withCaptions.without("song"),
+        )
+        assertEquals(
+            mapOf(
+                "a" to 1 * sec,
+                "b" to 2 * sec,
+                "c" to 3 * sec,
+                "d" to 4 * sec,
+                "e" to 5 * sec,
+                "f" to 6 * sec,
+            ),
+            fast.wordStarts(),
+        )
+    }
+
+    @Test
+    fun aFreezeFrameMovesTheSoundsCaptionsWithWhatWaits() {
+        val frozen = applyAndCheckInverse(
+            FreezeFrame("intro", 1 * sec, 1 * sec, ids("intro-2", "still")),
+            withCaptions.without("song"),
+        )
+        assertEquals(
+            mapOf(
+                "a" to 3 * sec,
+                "b" to 4 * sec,
+                "c" to 5 * sec,
+                "d" to 6 * sec,
+                "e" to 7 * sec,
+                "f" to 8 * sec,
+            ),
+            frozen.wordStarts(),
+        )
+    }
+
+    @Test
+    fun aMirrorChainMovesAndDeletesTogetherThroughTheVideo() {
+        val moved = applyAndCheckInverse(MoveClip("sound", 3 * sec), mirrorCaptions)
+        assertEquals(
+            mapOf(
+                "a" to 3 * sec,
+                "b" to 4 * sec,
+                "c" to 5 * sec,
+                "d" to 6 * sec,
+                "e" to 7 * sec,
+                "f" to 8 * sec,
+            ),
+            moved.wordStarts(),
+        )
+
+        val deleted = applyAndCheckInverse(DeleteClip("sound"), mirrorCaptions)
+        assertTrue(deleted.layers.flatMap { it.clips }.none { it.type == ClipType.Caption })
+        assertTrue(deleted.findClip("street") == null)
+    }
+
+    @Test
+    fun snapTargetsLeaveOutTheSoundsCaptionsToo() {
+        val targets = Snapping.targets(withCaptions, 0, "street")
+        assertTrue(listOf(4 * sec, 6 * sec, 8 * sec).none { it in targets })
+    }
+
+    @Test
+    fun copyCutAndPasteBringsTheSoundsCaptionsBackTogether() {
+        val copied = CopiedClips.of(withCaptions, "street")
+        val history = EditHistory(withCaptions)
+        val cut = history.apply(DeleteClip("street"))
+        val pasted = history.apply(
+            PasteClips(
+                copied,
+                2 * sec,
+                ids("street'", "sound'", "cap1'", "cap2'", "cap3'", "g'", "gc'"),
+            ),
+        )
+        assertEquals(
+            mapOf(
+                "a" to 2 * sec,
+                "b" to 3 * sec,
+                "c" to 4 * sec,
+                "d" to 5 * sec,
+                "e" to 6 * sec,
+                "f" to 7 * sec,
+            ),
+            pasted.wordStarts(),
+        )
+        assertEquals(setOf("sound'", "cap1'", "cap2'", "cap3'"), pasted.linkedChain("street'"))
+        assertEquals(cut, history.undo())
+        assertEquals(withCaptions, history.undo())
     }
 }
