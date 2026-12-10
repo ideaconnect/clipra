@@ -2,12 +2,21 @@ package tech.idct.clipra.core.engine.media
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import tech.idct.clipra.core.engine.render.PauseGate
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.VoiceCleanup
@@ -15,6 +24,9 @@ import tech.idct.clipra.core.model.VoiceEngine
 import tech.idct.clipra.core.models.ModelStore
 import java.io.File
 import java.util.Random
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.log10
@@ -26,7 +38,7 @@ import kotlin.math.sqrt
  * with a tone over it is decoded, gated at the default strength in the background work's code,
  * cached, and found by the resolver that preview and export play from. The hum and hiss go
  * down, the tone stays, and the length is kept; with voice cleanup on as well, the gate runs on
- * the cleaned sound.
+ * the cleaned sound. A pause holds the voice cleanup between its batches.
  */
 @RunWith(AndroidJUnit4::class)
 class NoiseReductionTest {
@@ -104,6 +116,68 @@ class NoiseReductionTest {
         assertEquals(read(cache.voiceRecorded(asset.id)).size, read(both!!).size)
     }
 
+    /**
+     * A pause inside the voice cleanup holds RNNoise between its batches (#323): the gate
+     * closes as the first batch is done, the cleanup goes no further while it stays closed, and
+     * the mix is made once it opens. A direct call: the export hands the cleanup the same stop
+     * check as the noise reduction, which `ExportPreparationPauseTest` follows through the
+     * export.
+     */
+    @Test
+    fun aPauseHoldsTheVoiceCleanupBetweenItsBatches() {
+        val (file, _) = recording()
+        val asset = MediaAsset(
+            "held-voice",
+            file.path,
+            MediaKind.Audio,
+            "noisy.wav",
+            SECONDS * 1_000_000L,
+            hasAudio = true,
+        )
+        val cache = MediaCache(File(context.cacheDir, "noise-held-test")).also {
+            it.voiceRecorded(asset.id).parentFile?.deleteRecursively()
+        }
+        // The recording in the cache already, so the cleanup starts at once, without a decode.
+        file.copyTo(cache.voiceRecorded(asset.id))
+        val cleaner = VoiceCleaner(context, cache, ModelStore(File(context.filesDir, "models")))
+        val cleanup = VoiceCleanup(VoiceEngine.RNNoise)
+        val key = VoiceCleaner.key(asset, VoiceEngine.RNNoise)
+        val gate = PauseGate()
+        val cancelled = AtomicBoolean(false)
+        // Unconfined, so the gate closes on the thread that reports the first batch, before the
+        // cleanup asks whether to go on.
+        val watcher = CoroutineScope(Dispatchers.Unconfined)
+        val closed = watcher.async {
+            cleaner.running.first { (it[key] ?: 0f) > 0f }.getValue(key).also { gate.close() }
+        }
+        val work = CompletableFuture.supplyAsync {
+            cleaner.prepare(asset, cleanup, null, gate.stopCheck { cancelled.get() })
+        }
+        try {
+            val closedAt = runBlocking { withTimeout(WORK_MS) { closed.await() } }
+            Thread.sleep(HOLD_MS)
+            assertEquals(
+                "The cleanup went on while it was paused",
+                closedAt,
+                cleaner.running.value[key],
+            )
+            assertFalse(
+                "The cleanup ended while it was paused",
+                cache.voiceCleaned(asset.id, VoiceEngine.RNNoise).exists(),
+            )
+
+            gate.open()
+            val mix = work.get(WORK_MS, TimeUnit.MILLISECONDS)
+            assertNotNull(mix)
+            assertEquals(mix, cleaner.mix(asset, cleanup))
+        } finally {
+            // Ends a held cleanup when an assertion failed.
+            cancelled.set(true)
+            gate.open()
+            watcher.cancel()
+        }
+    }
+
     /** A WAV of hum and hiss throughout, with a 1 kHz tone in every other half second. */
     private fun recording(): Pair<File, FloatArray> {
         val random = Random(3)
@@ -158,5 +232,11 @@ class NoiseReductionTest {
     private companion object {
         const val SECONDS = 6
         const val DEFAULT = 0.4f
+
+        /** Long enough for a cleanup that doesn't wait to finish its batches. */
+        const val HOLD_MS = 1_000L
+
+        /** Generous for the cleanup of the recording on an emulator. */
+        const val WORK_MS = 30_000L
     }
 }

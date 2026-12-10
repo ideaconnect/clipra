@@ -3,10 +3,21 @@ package tech.idct.clipra.core.engine.media
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -17,6 +28,7 @@ import tech.idct.clipra.core.engine.export.ExportRenderer
 import tech.idct.clipra.core.engine.render.PauseGate
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
+import tech.idct.clipra.core.model.Cutout
 import tech.idct.clipra.core.model.Layer
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
@@ -105,6 +117,65 @@ class CutoutsTest {
         assertTrue(cutouts.masks(asset)!!.frames in 40..50)
     }
 
+    /**
+     * A pause of the export inside the masks holds them between their batches (#323): the gate
+     * closes as the first batch is done, nothing more is made while it stays closed, and the
+     * masks are finished once it opens. Through the export's own call, so that its stop check is
+     * the one the masks ask.
+     */
+    @Test
+    fun aPausedExportHoldsTheMasksBetweenTheirBatches() = runBlocking {
+        val asset = MediaInspector.inspect(context, Uri.fromFile(clip()))
+        val cache = MediaCache(File(root, "paused").apply { deleteRecursively() })
+        val cutouts = Cutouts(context, cache)
+        val source = MediaRef(asset.id, 0, asset.durationUs)
+        val clip = Clip("v", ClipType.Video, 0, asset.durationUs, source, cutout = Cutout())
+        val project = Project(
+            id = "paused-cutout",
+            name = "Paused cutout",
+            media = listOf(asset),
+            layers = listOf(Layer("L1", clips = listOf(clip))),
+        )
+        val gate = PauseGate()
+        // Its own scope: a hold that never ends must fail the test, not hang it.
+        val exports = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            // Unconfined, so the gate closes on the thread that reports the first batch, before
+            // the masks ask whether to go on.
+            val closed = exports.async(Dispatchers.Unconfined) {
+                cutouts.progress.first { (it[asset.id] ?: 0f) > 0f }
+                    .getValue(asset.id)
+                    .also { gate.close() }
+            }
+            val startedAt = SystemClock.elapsedRealtime()
+            val export = exports.launch {
+                ExportRenderer(context, cache, cutouts = cutouts)
+                    .render(project, ExportSettings(), gate) { }
+            }
+            val closedAt = withTimeout(WORK_MS) { closed.await() }
+            // Twice what the first batch took, the segmenter's start included: masks that went
+            // on would make at least one more batch.
+            val holdMs = maxOf(HOLD_MS, 2 * (SystemClock.elapsedRealtime() - startedAt))
+            delay(holdMs)
+            Log.i(TAG, "held at $closedAt for $holdMs ms")
+            assertEquals(
+                "The masks went on while the export was paused",
+                closedAt,
+                cutouts.progress.value[asset.id],
+            )
+            assertFalse("The masks were made while paused", cache.cutout(asset.id).exists())
+
+            gate.open()
+            withTimeout(WORK_MS) {
+                while (!cache.cutout(asset.id).exists()) delay(20)
+            }
+            assertTrue(cutouts.masks(asset)!!.frames in 40..50)
+            export.cancelAndJoin()
+        } finally {
+            exports.cancel()
+        }
+    }
+
     /** The mean change of a mask value (0 to 255) from one frame to the next. */
     private fun change(frames: List<ByteArray>): Double {
         var total = 0.0
@@ -175,6 +246,13 @@ class CutoutsTest {
 
     private companion object {
         const val TAG = "CutoutsTest"
+
+        /** The least a pause is held for: long enough for masks that don't wait to go on. */
+        const val HOLD_MS = 1_000L
+
+        /** Generous for the masks of the whole clip on an emulator. */
+        const val WORK_MS = 120_000L
+
         const val PORTRAIT_URL = "https://storage.googleapis.com/mediapipe-assets/portrait.jpg"
         const val PORTRAIT_SHA256 =
             "a6f11efaa834706db23f275b6115058fa87fc7f14362681e6abe14e82749de3e"
