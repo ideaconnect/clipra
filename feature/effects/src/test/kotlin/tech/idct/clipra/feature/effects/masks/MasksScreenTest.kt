@@ -1,6 +1,7 @@
 package tech.idct.clipra.feature.effects.masks
 
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -76,7 +77,7 @@ class MasksScreenTest {
         mask: Mask,
         locale: Locale = Locale.US,
         tracking: Float? = null,
-        noFace: Boolean = false,
+        note: FollowFaces.Note? = null,
         // A Mosaic a mask added is at full strength (#239).
         effects: List<Effect> = listOf(Effect("mosaic", 1f)),
     ) {
@@ -90,7 +91,7 @@ class MasksScreenTest {
                         project.layers[0].clips[0],
                         loaded = true,
                         tracking = tracking,
-                        noFace = noFace,
+                        note = note,
                     ),
                     mask = mask,
                     strength = effects.firstOrNull()?.strength ?: 1f,
@@ -187,9 +188,25 @@ class MasksScreenTest {
 
     @Test
     fun noFaceFound() {
-        show(Mask(MaskShape.Oval), noFace = true)
+        show(Mask(MaskShape.Oval), note = FollowFaces.Note.NoFace)
         compose.onNodeWithText("No face found in this clip").assertExists()
         compose.onNodeWithTag("mask-follow-face").performClick()
         assertEquals(listOf(true), follows)
+    }
+
+    /** The media could not be read, or the path could not be applied (#336). */
+    @Test
+    fun trackingFailed() {
+        show(Mask(MaskShape.Oval), note = FollowFaces.Note.Failed)
+        compose.onNodeWithText("Couldn't track the face in this clip").assertExists()
+        compose.onNodeWithTag("mask-follow-face").assertIsOff()
+    }
+
+    /** The clip was trimmed at its start, sped up or reversed while it was tracked (#336). */
+    @Test
+    fun theClipChangedWhileItWasTracked() {
+        show(Mask(MaskShape.Oval), note = FollowFaces.Note.Changed)
+        compose.onNodeWithText("The clip changed while its face was tracked").assertExists()
+        compose.onNodeWithTag("mask-follow-face").assertIsOff()
     }
 }

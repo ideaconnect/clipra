@@ -274,7 +274,7 @@ fun MasksScreen(
                         FollowFace(
                             on = mask.followFace || state.tracking != null,
                             tracking = state.tracking,
-                            noFace = state.noFace,
+                            note = state.note,
                             onFollowFace = actions.onFollowFace,
                             modifier = Modifier.weight(1f),
                         )
@@ -294,17 +294,19 @@ fun MasksScreen(
 
 /**
  * Follow face (#52): a switch with how it stands, "Tracked on the phone, frame by frame", how
- * far the tracking is, or that no face was found.
+ * far the tracking is, or how the last tracking ended without a path ([FollowFaces.Note]).
  */
 @Composable
 private fun FollowFace(
     on: Boolean,
     tracking: Float?,
-    noFace: Boolean,
+    note: FollowFaces.Note?,
     onFollowFace: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = ClipraTheme.colors
+    // A note shows in red once the tracking has ended.
+    val warns = note != null && tracking == null
     // The whole card toggles, as a switch row does.
     Row(
         modifier = modifier
@@ -329,12 +331,12 @@ private fun FollowFace(
                         (tracking * 100).roundToInt(),
                     )
 
-                    noFace -> stringResource(R.string.effects_mask_no_face)
+                    note != null -> stringResource(note.text)
 
                     else -> stringResource(R.string.effects_mask_follow_face_note)
                 },
                 style = ClipraTheme.typography.caption,
-                color = if (noFace && tracking == null) colors.danger else colors.textSecondary,
+                color = if (warns) colors.danger else colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("mask-follow-note"),
@@ -471,5 +473,13 @@ private fun chipText(mask: Mask, outputShortSide: Int, tracking: Float?): String
 @Composable
 private fun pixels(fraction: Float, outputShortSide: Int): String =
     stringResource(R.string.effects_pixels, (fraction * outputShortSide).roundToInt())
+
+/** What Follow face says when its last tracking of the clip found no path (#52, #336). */
+private val FollowFaces.Note.text: Int
+    get() = when (this) {
+        FollowFaces.Note.NoFace -> R.string.effects_mask_no_face
+        FollowFaces.Note.Failed -> R.string.effects_mask_track_failed
+        FollowFaces.Note.Changed -> R.string.effects_mask_clip_changed
+    }
 
 private val PREVIEW_HEIGHT = 330.dp
