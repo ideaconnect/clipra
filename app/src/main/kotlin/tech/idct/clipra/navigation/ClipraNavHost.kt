@@ -83,6 +83,12 @@ import tech.idct.clipra.monetization.monetizationScreens
 import tech.idct.clipra.monetization.proState
 
 /**
+ * A share from another app (#338): its [links], in their order. [serial] counts the shares, so
+ * the same items shared again open again.
+ */
+data class Share(val links: List<String>, val serial: Int)
+
+/**
  * Connects the destinations of every feature module; feature modules don't know each other.
  * The first run starts at onboarding, as in design/screens/flows/first-run.png.
  */
@@ -95,6 +101,10 @@ fun ClipraNavHost(
     onProjectsShown: () -> Unit = {},
     /** The first run starts at onboarding; later runs at the projects. */
     onboarded: Boolean = false,
+    /** The last share from another app, which opens New project with its items (#338). */
+    share: Share? = null,
+    /** Back from a share's New project: the share is not taken. */
+    onLeaveShare: () -> Unit = { navController.popBackStack() },
 ) {
     LaunchedEffect(navController) {
         navController.currentBackStackEntryFlow.first { it.destination.hasRoute<MainRoute>() }
@@ -102,6 +112,12 @@ fun ClipraNavHost(
     }
     LaunchedEffect(openExport) {
         if (openExport > 0) navController.navigate(ExportProgressRoute())
+    }
+    // Over the projects, so a first run goes through onboarding first.
+    LaunchedEffect(share) {
+        if (share == null) return@LaunchedEffect
+        navController.currentBackStackEntryFlow.first { it.destination.hasRoute<MainRoute>() }
+        navController.navigate(NewProjectRoute(shared = share.links))
     }
     val screen: @Composable (Board) -> Unit = { board ->
         BoardPlaceholder(
@@ -160,6 +176,14 @@ fun ClipraNavHost(
                         popUpTo<NewProjectRoute> { inclusive = true }
                     }
                 },
+                // The shared items go into the new project (#338); Back from the editor
+                // returns to Home, as for any new project.
+                onCreatedWithShared = { id, shared ->
+                    navController.navigate(EditorRoute(id, shared = shared)) {
+                        popUpTo<NewProjectRoute> { inclusive = true }
+                    }
+                },
+                onLeaveShare = onLeaveShare,
             ),
         )
         editorScreens(

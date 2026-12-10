@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -904,13 +905,25 @@ class EditorViewModel @Inject constructor(
      * [thenCaptions] (Home's "Auto captions", #231), Auto captions opens next once the project
      * has sound ([EditorUiState.captionsNext]); without it, the editor asks for a clip with sound.
      */
-    fun import(uris: List<Uri>, thenCaptions: Boolean = false) {
+    fun import(uris: List<Uri>, thenCaptions: Boolean = false) =
+        importAll(uris, thenCaptions, shared = false)
+
+    /**
+     * Imports what another app shared to Clipra (#338), as [import] does, in the order it was
+     * shared. An item that can't be read, or a link a share may not bring
+     * ([MediaImporter.importShared]), is left out, and the editor says so.
+     */
+    fun importShared(links: List<String>) = importAll(links.map(Uri::parse), false, shared = true)
+
+    private fun importAll(uris: List<Uri>, thenCaptions: Boolean, shared: Boolean) {
         if (uris.isEmpty()) return
         mutableState.update { it.copy(importing = true) }
         viewModelScope.launch {
+            // A share is imported as the editor opens: the project comes first.
+            state.first { it.loaded }
             for (uri in uris) {
                 val asset = try {
-                    importMedia(uri)
+                    importMedia(uri, shared)
                 } catch (_: Exception) {
                     mutableState.update { it.copy(message = EditorMessage.ImportFailed) }
                     continue
@@ -1019,11 +1032,12 @@ class EditorViewModel @Inject constructor(
     }
 
     /**
-     * Imports [uri]. Media the photo picker hands over under a number is named by its kind and
-     * date taken (#215), unless the project has it already under a name of its own.
+     * Imports [uri], as another app's share when [shared]. Media the photo picker hands over
+     * under a number is named by its kind and date taken (#215), unless the project has it
+     * already under a name of its own.
      */
-    private suspend fun importMedia(uri: Uri): MediaAsset {
-        val asset = importer.import(uri)
+    private suspend fun importMedia(uri: Uri, shared: Boolean = false): MediaAsset {
+        val asset = if (shared) importer.importShared(uri) else importer.import(uri)
         return PickerNames.named(context, asset, known = state.value.project?.asset(asset.id))
     }
 

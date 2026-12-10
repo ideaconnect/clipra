@@ -79,7 +79,8 @@ import kotlin.math.abs
  * [pickMedia] it opens on the photo picker, and with [autoCaptions] too, Auto captions follows
  * once the media picked there brings sound (Home's "Auto captions", #231). With [findMissing]
  * the Missing media sheet opens once, when media is missing: a project imported from a file
- * (#339), whose media is on another device until it is found here.
+ * (#339), whose media is on another device until it is found here. [shared] are the links
+ * another app shared to Clipra (#338), imported once as the editor opens.
  */
 @Serializable
 data class EditorRoute(
@@ -87,6 +88,7 @@ data class EditorRoute(
     val pickMedia: Boolean = false,
     val autoCaptions: Boolean = false,
     val findMissing: Boolean = false,
+    val shared: List<String> = emptyList(),
 )
 
 @Serializable
@@ -137,6 +139,7 @@ fun NavGraphBuilder.editorScreens(screen: @Composable (Board) -> Unit, actions: 
                 autoCaptions = route.autoCaptions,
                 findMissing = findMissing,
                 onFindMissingShown = { saved[FIND_MISSING] = false },
+                shared = route.shared,
             )
         }
     }
@@ -166,6 +169,7 @@ private fun EditorRoute(
     autoCaptions: Boolean = false,
     findMissing: Boolean = false,
     onFindMissingShown: () -> Unit = {},
+    shared: List<String> = emptyList(),
     viewModel: EditorViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -204,6 +208,14 @@ private fun EditorRoute(
             pickVisual.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
             )
+        }
+    }
+    // A project made from a share (#338) takes the shared items in, once.
+    var sharedTaken by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(shared) {
+        if (shared.isNotEmpty() && !sharedTaken) {
+            sharedTaken = true
+            viewModel.importShared(shared)
         }
     }
     val pickAudio =
