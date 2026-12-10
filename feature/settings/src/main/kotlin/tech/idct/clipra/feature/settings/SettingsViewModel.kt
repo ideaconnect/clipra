@@ -46,6 +46,8 @@ data class SettingsUiState(
     val modelBytes: Long = 0,
     val adPrivacyChoices: Boolean = false,
     val version: String = "",
+    /** Clipra's own language (#337); [AppLanguage.System] follows the phone. */
+    val language: AppLanguage = AppLanguage.System,
 )
 
 @HiltViewModel
@@ -57,8 +59,11 @@ class SettingsViewModel @Inject constructor(
     private val consent: AdConsent,
     exports: ExportManager,
     models: ModelManager,
+    private val languages: AppLanguages,
 ) : ViewModel() {
-    private val local = MutableStateFlow(SettingsUiState(version = version()))
+    private val local = MutableStateFlow(
+        SettingsUiState(version = version(), language = AppLanguage.of(languages.get())),
+    )
 
     val state: StateFlow<SettingsUiState> = combine(
         local,
@@ -94,6 +99,23 @@ class SettingsViewModel @Inject constructor(
 
     fun setExportDefaults(defaults: ExportSettings) {
         viewModelScope.launch { settings.setExportDefaults(defaults) }
+    }
+
+    /**
+     * Chooses Clipra's language (#337). The activity is recreated in it and this view model
+     * stays, so the state shows the choice at once.
+     */
+    fun setLanguage(language: AppLanguage) {
+        local.value = local.value.copy(language = language)
+        languages.set(language.locales())
+    }
+
+    /**
+     * Reads the language again when Settings is shown: on Android 13 and later the system's
+     * per-app language page can change it while this view model lives.
+     */
+    fun readLanguage() {
+        local.value = local.value.copy(language = AppLanguage.of(languages.get()))
     }
 
     fun restore() {

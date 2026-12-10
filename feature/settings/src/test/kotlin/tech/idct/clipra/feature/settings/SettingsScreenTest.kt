@@ -2,6 +2,7 @@ package tech.idct.clipra.feature.settings
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -36,6 +37,7 @@ class SettingsScreenTest {
 
     private val calls = mutableListOf<String>()
     private val defaults = mutableListOf<ExportSettings>()
+    private val languages = mutableListOf<AppLanguage>()
     private val actions = SettingsActions(
         onBack = { calls += "back" },
         onPro = { calls += "pro" },
@@ -47,6 +49,7 @@ class SettingsScreenTest {
         onLicenses = { calls += "licenses" },
         onPrivacyPolicy = { calls += "policy" },
         onAbout = { calls += "about" },
+        onLanguage = { languages += it },
     )
 
     // A free user in Poland on a phone without an AV1 encoder.
@@ -104,6 +107,38 @@ class SettingsScreenTest {
         compose.onNodeWithTag("settings-version").performScrollTo()
         compose.onNodeWithText("About Clipra").assertIsDisplayed()
         compose.onRoot().captureRoboImage(roborazziOptions = options)
+    }
+
+    /**
+     * Language (#337), above the export defaults: System, English and Polski, the current one
+     * marked, and each choice handed on.
+     */
+    @Test
+    fun theLanguageEntry() {
+        show(free.copy(language = AppLanguage.Polish))
+        compose.onNodeWithText("Language").assertIsDisplayed()
+        compose.onNodeWithText("System").assertIsNotSelected()
+        compose.onNodeWithText("English").assertIsNotSelected()
+        compose.onNodeWithText("Polski").assertIsSelected()
+
+        compose.onNodeWithText("Polski").performClick()
+        compose.onNodeWithText("English").performClick()
+        compose.onNodeWithText("System").performClick()
+        assertEquals(
+            listOf(AppLanguage.Polish, AppLanguage.English, AppLanguage.System),
+            languages,
+        )
+    }
+
+    /** In Polish only System is translated: each language keeps its own name (#337). */
+    @Test
+    @Config(qualifiers = "pl-w390dp-h844dp-xhdpi")
+    fun theLanguageEntryInPolish() {
+        show(free, locale = Locale.forLanguageTag("pl-PL"))
+        compose.onNodeWithText("Język").assertIsDisplayed()
+        compose.onNodeWithText("Systemowy").assertIsSelected()
+        compose.onNodeWithText("English").assertIsNotSelected()
+        compose.onNodeWithText("Polski").assertIsNotSelected()
     }
 
     @Test
