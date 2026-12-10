@@ -1,6 +1,7 @@
 package tech.idct.clipra.feature.captions
 
 import android.content.Context
+import android.content.res.Configuration
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -11,6 +12,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import java.io.File
 import java.nio.charset.Charset
+import java.util.Locale
 
 /**
  * Import .srt through the system file picker (#322): UTF-8, UTF-16 and the usual legacy
@@ -59,4 +61,33 @@ class SrtFilesReadTest {
         val cues = SrtFiles.read(context, file("probe-1252.srt", bytes))
         assertEquals(listOf(cue), cues.map { it.text })
     }
+
+    /**
+     * The phone's language picks the legacy encoding, not Clipra's own (#337): a Polish phone
+     * with Clipra in English still reads Windows-1250. The context is in English, as the
+     * application context is on Android 13 and later then. Android 10 reads the system's
+     * configuration and 14 the LocaleManager.
+     */
+    @Test
+    @Config(sdk = [29, 34], qualifiers = "pl")
+    fun windows1250FileOnAPolishPhoneWithClipraInEnglish() = runBlocking {
+        val bytes = srtText(plCue1, plCue2).toByteArray(Charset.forName("windows-1250"))
+        val cues = SrtFiles.read(context.inLanguage("en"), file("probe-1250-en.srt", bytes))
+        assertEquals(listOf(plCue1, plCue2), cues.map { it.text })
+    }
+
+    /** And an English phone with Clipra in Polish keeps Windows-1252 (#337). */
+    @Test
+    @Config(sdk = [29, 34])
+    fun windows1252FileOnAnEnglishPhoneWithClipraInPolish() = runBlocking {
+        val cue = "Café, naïve"
+        val bytes = "1\r\n00:00:01,000 --> 00:00:02,000\r\n$cue\r\n\r\n"
+            .toByteArray(Charset.forName("windows-1252"))
+        val cues = SrtFiles.read(context.inLanguage("pl"), file("probe-1252-pl.srt", bytes))
+        assertEquals(listOf(cue), cues.map { it.text })
+    }
+
+    private fun Context.inLanguage(tag: String): Context = createConfigurationContext(
+        Configuration(resources.configuration).apply { setLocale(Locale.forLanguageTag(tag)) },
+    )
 }

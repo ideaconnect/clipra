@@ -2,6 +2,7 @@ package tech.idct.clipra.feature.captions
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.app.LocaleManagerCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import tech.idct.clipra.core.model.Project
@@ -65,11 +66,22 @@ internal object SrtFiles {
             if (bytes.size > MAX_BYTES) {
                 emptyList()
             } else {
-                val language = context.resources.configuration.locales[0].language
-                Srt.read(Srt.decode(bytes, Srt.legacyCharset(language)))
+                Srt.read(Srt.decode(bytes, Srt.legacyCharset(systemLanguage(context))))
             }
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    /**
+     * The phone's language, not Clipra's own (#337): a file without a byte order mark has the
+     * legacy encoding of where it was made, the person's region, whatever language they read
+     * Clipra in. The context's configuration carries Clipra's language on Android 13 and later
+     * but not on 10 to 12, so it would answer differently by version.
+     */
+    private fun systemLanguage(context: Context): String {
+        val locale = LocaleManagerCompat.getSystemLocales(context)[0]
+            ?: context.resources.configuration.locales[0]
+        return locale.language
     }
 }
