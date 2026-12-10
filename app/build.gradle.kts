@@ -87,6 +87,13 @@ android {
         buildConfig = true
     }
 
+    // Android 13 and later list Clipra's languages on the system's per-app language page (#337).
+    // The locale config is made from the values-* folders; res/resources.properties says that
+    // the folders without a language qualifier are English.
+    androidResources {
+        generateLocaleConfig = true
+    }
+
     // Robolectric reads the merged manifest (#338).
     testOptions.unitTests.isIncludeAndroidResources = true
 }
@@ -106,6 +113,9 @@ dependencies {
     implementation(project(":monetization"))
 
     implementation(libs.androidx.activity.compose)
+    // The app's own language (#337): AppCompatDelegate.setApplicationLocales applies it to the
+    // activity on every Android version this app runs on.
+    implementation(libs.androidx.appcompat)
     // Installs the baseline profile (#77) so startup and the editor are compiled ahead of time.
     implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.navigation.compose)

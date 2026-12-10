@@ -4,7 +4,7 @@ Keep this list in sync with the build. Every entry needs a license that is compa
 
 | Component | Use | License (to confirm at integration) |
 |---|---|---|
-| AndroidX (Activity, Navigation, Room, DataStore, WorkManager, Hilt extensions, ProfileInstaller), Jetpack Compose with Material 3, Media3 | UI, navigation, storage, background work, media engine | Apache-2.0 |
+| AndroidX (Activity, AppCompat, Navigation, Room, DataStore, WorkManager, Hilt extensions, ProfileInstaller), Jetpack Compose with Material 3, Media3 | UI, the app's own language (AppCompat, #337), navigation, storage, background work, media engine | Apache-2.0 |
 | Kotlin, kotlinx.coroutines, kotlinx.serialization | Language, async, JSON | Apache-2.0 |
 | Hilt / Dagger | Dependency injection | Apache-2.0 |
 | whisper.cpp v1.9.5 (ggml-org/whisper.cpp, release tarball checked with SHA-256 at build time) | Speech to text runtime (`ml:whisper`) | MIT |
