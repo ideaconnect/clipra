@@ -4,10 +4,19 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Looper
+import androidx.compose.material3.Text
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.CoroutineDispatcher
@@ -19,6 +28,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.Serializable
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +48,7 @@ import tech.idct.clipra.core.data.db.ProjectIndexEntry
 import tech.idct.clipra.core.data.project.OpenProjects
 import tech.idct.clipra.core.data.project.ProjectFiles
 import tech.idct.clipra.core.data.project.ProjectRepository
+import tech.idct.clipra.core.designsystem.ClipraTheme
 import tech.idct.clipra.core.engine.media.Cutouts
 import tech.idct.clipra.core.engine.media.DecodedSounds
 import tech.idct.clipra.core.engine.media.LastingAccess
@@ -71,6 +82,9 @@ import java.util.concurrent.Executors
 class EditorShareTest {
     @get:Rule
     val folder = TemporaryFolder()
+
+    @get:Rule
+    val compose = createComposeRule()
 
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -261,6 +275,53 @@ class EditorShareTest {
         editor.redo()
         val state = editor.awaitState { it.project!!.media.isNotEmpty() }
         assertTrue(File(URI(state.project!!.media.single().uri)).exists())
+    }
+
+    /**
+     * The editor's route takes the share in once (#338): coming back to it from another screen,
+     * where its composition was left, imports nothing again.
+     */
+    @Test
+    @Config(qualifiers = "w390dp-h844dp-xhdpi")
+    fun comingBackToTheEditorDoesNotTakeTheShareAgain() {
+        val editor = editor()
+        val links = listOf(video("a"))
+        val actions = EditorActions(onClose = {}, onExport = { _, _ -> }, onTool = { _, _ -> })
+        lateinit var navigation: NavHostController
+        compose.setContent {
+            navigation = rememberNavController()
+            ClipraTheme {
+                NavHost(navigation, EditorRoute(projectId = project.id, shared = links)) {
+                    composable<EditorRoute> { entry ->
+                        val route = entry.toRoute<EditorRoute>()
+                        EditorRoute(actions, shared = route.shared, viewModel = editor)
+                    }
+                    composable<Elsewhere> { Text("Elsewhere") }
+                }
+            }
+        }
+        editor.awaitRoute { !it.importing && it.project!!.mainClips().size == 1 }
+
+        compose.runOnIdle { navigation.navigate(Elsewhere) }
+        compose.onNodeWithText("Elsewhere").assertExists()
+        compose.runOnIdle { navigation.popBackStack() }
+        compose.onNodeWithTag("screen:Editor").assertExists()
+
+        val state = editor.awaitRoute { !it.importing }
+        assertEquals(listOf("a.mp4"), state.project!!.mainClips())
+    }
+
+    /** Another screen the editor's route can be left for. */
+    @Serializable
+    data object Elsewhere
+
+    /** [awaitState] while the editor's route is composed: its frames go on meanwhile. */
+    private fun EditorViewModel.awaitRoute(done: (EditorUiState) -> Boolean): EditorUiState {
+        compose.waitUntil(timeoutMillis = 5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            state.value.loaded && done(state.value)
+        }
+        return state.value
     }
 
     /** The files in the copies' folder. */

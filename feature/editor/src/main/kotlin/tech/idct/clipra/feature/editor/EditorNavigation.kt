@@ -163,7 +163,7 @@ private const val FIND_MISSING = "findMissingMedia"
 private const val FIND_MISSING_WAIT_MS = 3_000L
 
 @Composable
-private fun EditorRoute(
+internal fun EditorRoute(
     actions: EditorActions,
     pickMedia: Boolean = false,
     autoCaptions: Boolean = false,

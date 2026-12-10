@@ -98,7 +98,7 @@ fun NavGraphBuilder.homeScreens(actions: HomeActions, newProject: NewProjectActi
 }
 
 @Composable
-private fun NewProjectRoute(
+internal fun NewProjectRoute(
     actions: NewProjectActions,
     captions: Boolean,
     shared: List<String>,
