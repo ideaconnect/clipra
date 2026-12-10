@@ -40,6 +40,7 @@ import tech.idct.clipra.core.model.Effect
 import tech.idct.clipra.core.model.FaceBox
 import tech.idct.clipra.core.model.FaceSample
 import tech.idct.clipra.core.model.FaceTracking
+import tech.idct.clipra.core.model.Keyframe
 import tech.idct.clipra.core.model.Layer
 import tech.idct.clipra.core.model.Mask
 import tech.idct.clipra.core.model.MaskShape
@@ -50,14 +51,18 @@ import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.Recordings
 import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.model.Speed
+import tech.idct.clipra.core.model.Stabilization
 import tech.idct.clipra.core.model.edit.DeleteClip
 import tech.idct.clipra.core.model.edit.Edge
 import tech.idct.clipra.core.model.edit.EditCommand
 import tech.idct.clipra.core.model.edit.MoveClip
+import tech.idct.clipra.core.model.edit.ReplaceMedia
 import tech.idct.clipra.core.model.edit.SetLayerLocked
 import tech.idct.clipra.core.model.edit.SetSpeed
+import tech.idct.clipra.core.model.edit.SetStabilize
 import tech.idct.clipra.core.model.edit.SplitClip
 import tech.idct.clipra.core.model.edit.TrimClip
+import tech.idct.clipra.core.model.maskAt
 import java.io.File
 import java.util.IdentityHashMap
 import java.util.concurrent.CompletableFuture
@@ -157,6 +162,23 @@ class FollowFacesTest {
         Thread.sleep(STOP_SEEN_MS)
         assertEquals(1, finder.calls.size)
         assertFalse(call.sawStopped)
+    }
+
+    /** Turned on again while it searches, a clip keeps its search, its progress and its path. */
+    @Test
+    fun turnedOnAgainAClipKeepsItsSearchAndItsPath() {
+        val session = open(project("lisbon", take("take")))
+        track(session, "take")
+        val call = finder.awaitCall(0)
+        call.progress = 0.4f
+        awaitThat { status("lisbon", "take")?.progress == 0.4f }
+
+        track(session, "take")
+        Thread.sleep(STOP_SEEN_MS)
+        assertEquals(0.4f, status("lisbon", "take")?.progress)
+        call.answer.complete { faceAlong(take("take")) }
+        awaitThat { session.clip("take")?.mask?.followFace == true }
+        assertEquals(1, finder.calls.size)
     }
 
     // Each clip on its own.
@@ -285,6 +307,53 @@ class FollowFacesTest {
         assertNull(status("lisbon", "take"))
     }
 
+    /**
+     * Off right after the path landed, before the screen saw it: Off reads the clip from the
+     * session, so the path is turned off too.
+     */
+    @Test
+    fun offRightAfterThePathLandsTurnsItOff() {
+        val session = open(project("lisbon", take("take")))
+        val board = board("lisbon", "take")
+        board.awaitState { it.clip != null }
+        board.followFace(true)
+        val call = finder.awaitCall(0)
+        call.answer.complete { faceAlong(take("take")) }
+        // The main looper is not run here, so the screen's collector has not seen the path.
+        val until = System.currentTimeMillis() + 5_000
+        while (session.clip("take")?.mask?.followFace != true &&
+            System.currentTimeMillis() < until
+        ) {
+            Thread.sleep(5)
+        }
+        assertTrue(session.clip("take")!!.mask!!.followFace)
+        assertFalse(board.state.value.clip!!.mask!!.followFace)
+
+        board.followFace(false)
+        assertFalse(session.clip("take")!!.mask!!.followFace)
+        assertTrue(session.clip("take")!!.maskKeyframes.isEmpty())
+    }
+
+    /**
+     * A search reports its progress after each batch and looks for a stop only before the next
+     * one, so one more report can follow an off: it shows nothing.
+     */
+    @Test
+    fun aReportAfterOffShowsNothing() {
+        finder.deaf = true
+        open(project("lisbon", take("take")))
+        val board = board("lisbon", "take")
+        board.awaitState { it.clip != null }
+        board.followFace(true)
+        val call = finder.awaitCall(0)
+
+        board.followFace(false)
+        call.progress = 0.5f
+        Thread.sleep(STOP_SEEN_MS)
+        assertNull(status("lisbon", "take"))
+        assertNull(board.awaitState { true }.tracking)
+    }
+
     @Test
     fun closingTheProjectStopsTrackingAndForgetsItsNotes() {
         open(project("lisbon", take("take", media = talk), take("empty", media = walk)))
@@ -348,6 +417,48 @@ class FollowFacesTest {
 
     @Test
     fun aReversedClipChanged() = assertChanged(SetSpeed("take", Speed(reverse = true)))
+
+    /** The boxes are moved by the stabilization, so a path found before it doesn't fit (b). */
+    @Test
+    fun aSteadiedClipChanged() = assertChanged(SetStabilize("take", Stabilization()))
+
+    /** Other media at the same media times is other frames (a). */
+    @Test
+    fun aClipOnOtherMediaChanged() {
+        // Played from 0 s, so the replaced media plays the same media times (c holds).
+        val fromZero = take("take").copy(source = MediaRef(talk.id, 0, 3_000_000))
+        val session = open(project("lisbon", fromZero))
+        track(session, "take")
+        val call = finder.awaitCall(0)
+        assertNull(session.edit(ReplaceMedia("take", walk.id)))
+        assertEquals(MediaRef(walk.id, 0, 3_000_000), session.clip("take")!!.source)
+        call.answer.complete { faceAlong(fromZero) }
+        assertEquals(
+            FollowFaces.Note.Changed,
+            awaitStatus("lisbon", "take") { it.note != null }.note,
+        )
+        assertFalse(session.clip("take")!!.mask!!.followFace)
+        assertTrue(session.clip("take")!!.maskKeyframes.isEmpty())
+    }
+
+    /** A moved clip's mask keeps its look from the clip's moment where Follow face began (R1). */
+    @Test
+    fun aMovedClipKeepsTheLookOfItsMoment() {
+        val keyed = take("take").copy(
+            maskKeyframes = listOf(
+                Keyframe(0, Mask(MaskShape.Oval, feather = 0.01f, effect = "mosaic")),
+                Keyframe(3_000_000, Mask(MaskShape.Oval, feather = 0.3f, effect = "mosaic")),
+            ),
+        )
+        val look = keyed.maskAt(1_000_000)!!.feather
+        val session = open(project("lisbon", keyed))
+        track(session, "take")
+        val call = finder.awaitCall(0)
+        assertNull(session.edit(MoveClip("take", 4_000_000)))
+        call.answer.complete { faceAlong(keyed) }
+        awaitThat { session.clip("take")?.mask?.followFace == true }
+        assertEquals(look, session.clip("take")!!.maskKeyframes.first().value.feather, 1e-6f)
+    }
 
     @Test
     fun aDeletedClipIsForgotten() {
