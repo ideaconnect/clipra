@@ -120,6 +120,7 @@ class AudioPanelTest {
         compose.onNodeWithText("voiceover.m4a").assertExists()
         compose.onNodeWithText("Clip on layer L2").assertExists()
         compose.onNodeWithText("-14.0 LUFS").assertExists()
+        compose.assertNoTextCut()
         compose.onRoot().captureRoboImage(roborazziOptions = options)
     }
 

@@ -536,6 +536,7 @@ class ExportScreenTest {
         }
         compose.onNodeWithText("1920 × 1080 · 30 fps").assertExists()
         compose.onNodeWithText("00:07.12").assertExists()
+        compose.assertNoTextCut()
         compose.onRoot().captureRoboImage(
             roborazziOptions = RoborazziOptions(
                 compareOptions = RoborazziOptions.CompareOptions(changeThreshold = 0.001f),
@@ -543,5 +544,93 @@ class ExportScreenTest {
         )
         compose.onNodeWithTag("export-strip").performClick()
         assertEquals(1, covers.size)
+    }
+
+    /** As [tabletExport], in Polish (#345): the codec subtitles fit at the fixed 380 dp column. */
+    @Test
+    @Config(qualifiers = "pl-w1280dp-h800dp-land-mdpi")
+    fun tabletExportInPolish() {
+        Locale.setDefault(Locale.forLanguageTag("pl-PL"))
+        val wide = project.copy(format = Format(ratio = AspectRatio.Landscape16x9))
+        compose.setContent {
+            CompositionLocalProvider(LocalWindowLayout provides WindowLayout.Tablet) {
+                ClipraTheme {
+                    ExportScreen(
+                        project = wide,
+                        settings = ExportSettings(
+                            extras = setOf(ExportExtra.Captions, ExportExtra.Cover),
+                            coverUs = 7_120_000,
+                        ),
+                        support = EncoderSupport(),
+                        onChange = {},
+                        onExport = {},
+                        onBack = {},
+                        ads = ExportAdsLine(proPrice = "10,00 zł", onPro = {}),
+                    )
+                }
+            }
+        }
+        compose.assertNoTextCut()
+    }
+
+    /**
+     * The design state as [exportWithoutAv1], at 360 dp (#345): the codec subtitles and the
+     * estimated size are cut there on `main`.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xhdpi")
+    fun exportWithoutAv1At360dp() {
+        Locale.setDefault(Locale.US)
+        compose.setContent {
+            ClipraTheme {
+                ExportScreen(
+                    project = project,
+                    settings = designSettings,
+                    support = EncoderSupport(codecs = setOf(VideoCodec.H264, VideoCodec.HEVC)),
+                    onChange = {},
+                    onExport = {},
+                    onBack = {},
+                    ads = ExportAdsLine(proPrice = "10,00 zł", onPro = {}),
+                    preview = ExportPreview(cover = cover),
+                )
+            }
+        }
+        compose.assertNoTextCut()
+        compose.onRoot().captureRoboImage(
+            roborazziOptions = RoborazziOptions(
+                compareOptions = RoborazziOptions.CompareOptions(changeThreshold = 0.001f),
+            ),
+        )
+    }
+
+    /**
+     * The design state in Polish, at 360 dp, with every codec available (#345): unlike
+     * [exportWithoutAv1InPolish], AV1 is on, so its subtitle is "Najmniejsze pliki", not
+     * "Niedostępny", and is cut on `main`.
+     */
+    @Test
+    @Config(qualifiers = "pl-w360dp-h740dp-xhdpi")
+    fun exportAt360dpInPolish() {
+        Locale.setDefault(Locale.forLanguageTag("pl-PL"))
+        compose.setContent {
+            ClipraTheme {
+                ExportScreen(
+                    project = project,
+                    settings = designSettings,
+                    support = EncoderSupport(),
+                    onChange = {},
+                    onExport = {},
+                    onBack = {},
+                    ads = ExportAdsLine(proPrice = "10,00 zł", onPro = {}),
+                    preview = ExportPreview(cover = cover),
+                )
+            }
+        }
+        compose.assertNoTextCut()
+        compose.onRoot().captureRoboImage(
+            roborazziOptions = RoborazziOptions(
+                compareOptions = RoborazziOptions.CompareOptions(changeThreshold = 0.001f),
+            ),
+        )
     }
 }
