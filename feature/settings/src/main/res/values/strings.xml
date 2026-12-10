@@ -7,6 +7,11 @@
     <string name="settings_pro_owned">You’re Pro</string>
     <string name="settings_pro_owned_detail">No ads when you export. Thank you for supporting Clipra.</string>
     <string name="settings_restoring">Checking Google Play…</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_language_system">System</string>
+    <!-- Each language is named in its own language (#337). -->
+    <string name="settings_language_english" translatable="false">English</string>
+    <string name="settings_language_polish" translatable="false">Polski</string>
     <string name="settings_export_defaults">Export defaults</string>
     <string name="settings_codec">Codec</string>
     <string name="settings_quality">Quality</string>

@@ -216,7 +216,11 @@ Screens: all `Tablet*` boards.
 - Inspector tabs for a clip: Clip, Color, Audio, Speed, Animate.
 - Home combines the project grid with an inline New project panel.
 
-## 21. Out of scope for v1
+## 21. Settings
+
+- Language: System (default), English, Polski, in a section of its own above Export defaults; English and Polski are named in their own language, as on the desktop. A choice applies at once, without a restart: the screen comes back in that language with nothing open lost. System follows the phone's language. On Android 13 and later Clipra is also on the system's per-app language page with English and Polski, and that page and Settings show the same choice. On Android 10 to 12 the choice reaches Clipra's screens only: the notifications (export, Auto captions, model downloads) and the names Clipra gives picked photos and videos and recorded voiceovers keep the phone's language. Import .srt reads a file without a byte order mark in the legacy encoding of the phone's language, whatever Clipra's (#337).
+
+## 22. Out of scope for v1
 
 - Cloud sync, accounts, collaboration, stock media libraries.
 - Desktop or iOS versions.

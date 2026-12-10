@@ -47,6 +47,17 @@
             </intent-filter>
         </activity>
 
+        <!-- The language chosen in Settings (#337): Android 13 and later keep it themselves;
+             on Android 10 to 12 AppCompat stores it, so it outlives the process. -->
+        <service
+            android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
+            android:enabled="false"
+            android:exported="false">
+            <meta-data
+                android:name="autoStoreLocales"
+                android:value="true" />
+        </service>
+
         <!-- WorkManager starts on demand with Hilt's worker factory (ClipraApplication). -->
         <provider
             android:name="androidx.startup.InitializationProvider"

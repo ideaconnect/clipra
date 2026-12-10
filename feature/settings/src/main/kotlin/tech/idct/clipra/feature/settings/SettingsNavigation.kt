@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -66,6 +67,9 @@ private fun SettingsDestination(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val policy = stringResource(R.string.settings_privacy_policy_url)
+    // A new composition after the activity was recreated, maybe by the system's per-app
+    // language page (#337).
+    LaunchedEffect(viewModel) { viewModel.readLanguage() }
     ReadableWidth {
         SettingsScreen(
             state = state,
@@ -80,6 +84,7 @@ private fun SettingsDestination(
                 onLicenses = actions.onLicenses,
                 onPrivacyPolicy = { context.openPage(policy) },
                 onAbout = actions.onAbout,
+                onLanguage = viewModel::setLanguage,
             ),
         )
     }

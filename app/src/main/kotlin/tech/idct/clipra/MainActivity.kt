@@ -2,9 +2,9 @@ package tech.idct.clipra
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,8 +28,13 @@ import tech.idct.clipra.navigation.ClipraNavHost
 import tech.idct.clipra.navigation.Share
 import javax.inject.Inject
 
+/**
+ * The one activity. An AppCompatActivity, so the language chosen in Settings (#337) applies on
+ * Android 10 to 12 as well: AppCompat wraps its context with that language and recreates it on
+ * a change.
+ */
 @AndroidEntryPoint
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
     /** Counts taps on the export notification, so each one opens the export screens. */
     private val openExport = mutableIntStateOf(0)
 

@@ -60,12 +60,14 @@ class SettingsActions(
     val onPrivacyPolicy: () -> Unit = {},
     /** Opens About Clipra (#284): who makes it, support and feedback. */
     val onAbout: () -> Unit = {},
+    /** Chooses Clipra's language (#337). */
+    val onLanguage: (AppLanguage) -> Unit = {},
 )
 
 /**
  * Settings (#74; no board in the design, built from the design system): Clipra Pro and Restore,
- * export defaults, storage (proxies and caches, AI models), privacy and about (About Clipra,
- * #284, and the licenses).
+ * the language (#337), export defaults, storage (proxies and caches, AI models), privacy and
+ * about (About Clipra, #284, and the licenses).
  */
 @Composable
 fun SettingsScreen(
@@ -131,6 +133,16 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            SectionLabel(R.string.settings_language)
+            SegmentedControl(
+                segments = AppLanguage.entries.map { Segment(it.label()) },
+                selectedIndex = state.language.ordinal,
+                onSelect = { actions.onLanguage(AppLanguage.entries[it]) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings-language"),
+            )
 
             SectionLabel(R.string.settings_export_defaults)
             ExportDefaults(state, actions.onExportDefaults)
@@ -385,3 +397,13 @@ private fun VideoCodec.label(): String = when (this) {
     VideoCodec.HEVC -> "HEVC"
     VideoCodec.AV1 -> "AV1"
 }
+
+/** English and Polski are named in their own language, as the desktop names them. */
+@Composable
+private fun AppLanguage.label(): String = stringResource(
+    when (this) {
+        AppLanguage.System -> R.string.settings_language_system
+        AppLanguage.English -> R.string.settings_language_english
+        AppLanguage.Polish -> R.string.settings_language_polish
+    },
+)
