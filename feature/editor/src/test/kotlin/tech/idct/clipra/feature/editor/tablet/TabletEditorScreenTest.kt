@@ -4,7 +4,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -199,7 +201,8 @@ class TabletEditorScreenTest {
 
         compose.onNodeWithTag("bin:tram.mp4").performClick()
         compose.onNodeWithTag("tool:Stabilize").performClick()
-        compose.onNodeWithTag("snap").performClick()
+        // The toolbar scrolls: Copy, Cut and Paste (#340) push Snap past its right edge.
+        compose.onNodeWithTag("snap").performScrollTo().performClick()
         compose.onNodeWithTag("previous-frame").performClick()
         compose.onNodeWithTag("next-frame").performClick()
         compose.onNodeWithTag("layer-header:L6").assertExists()
@@ -290,5 +293,52 @@ class TabletEditorScreenTest {
         // The rail and the media bin.
         compose.onAllNodesWithText("Multimedia").assertCountEquals(2)
         compose.onRoot().captureRoboImage(roborazziOptions = options)
+    }
+
+    /**
+     * Copy, Cut and Paste follow Duplicate (#340). Copy and Cut are off with nothing selected,
+     * Paste while nothing is copied; each calls its own callback.
+     */
+    @Test
+    fun copyAndCutNeedAClipAndPasteACopy() {
+        Locale.setDefault(Locale.US)
+        state = state.copy(selectedClipId = null)
+        val clipboard = EditorCallbacks(
+            onClose = {}, onExport = {}, onTool = {}, onPlayPause = {}, onUndo = {}, onRedo = {},
+            onPickVisual = {}, onPickAudio = {}, onPickReplacement = {}, onSplit = {},
+            onDuplicate = {}, onDelete = {}, onFreeze = {}, onExtract = {}, onLayers = {},
+            onCrop = {}, onDismissMessage = {}, timeline = callbacks.timeline,
+            onCopy = { calls += "copy" },
+            onCut = { calls += "cut" },
+            onPaste = { calls += "paste" },
+        )
+        compose.setContent {
+            ClipraTheme {
+                TabletEditorScreen(
+                    state = state,
+                    playing = false,
+                    callbacks = clipboard,
+                    actions = actions,
+                    preview = {},
+                )
+            }
+        }
+        val order = listOf("Duplicate", "Copy", "Cut", "Paste", "Speed").map {
+            compose.onNodeWithTag("tool:$it").getUnclippedBoundsInRoot().left
+        }
+        assertEquals(order.sorted(), order)
+        listOf("Copy", "Cut", "Paste").forEach {
+            compose.onNodeWithTag("tool:$it").assertIsNotEnabled()
+        }
+
+        state = state.copy(selectedClipId = "sunset")
+        compose.onNodeWithTag("tool:Copy").assertIsEnabled().performScrollTo().performClick()
+        compose.onNodeWithTag("tool:Cut").assertIsEnabled().performScrollTo().performClick()
+        compose.onNodeWithTag("tool:Paste").assertIsNotEnabled()
+
+        state = state.copy(selectedClipId = null, canPaste = true)
+        compose.onNodeWithTag("tool:Copy").assertIsNotEnabled()
+        compose.onNodeWithTag("tool:Paste").assertIsEnabled().performScrollTo().performClick()
+        assertEquals(listOf("copy", "cut", "paste"), calls)
     }
 }

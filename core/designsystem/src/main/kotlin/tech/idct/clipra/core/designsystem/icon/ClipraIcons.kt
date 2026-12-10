@@ -6,7 +6,8 @@ import tech.idct.clipra.core.designsystem.R
 /**
  * The icon set: stroke icons on a 24 grid, drawn from the design snapshots in design/static/.
  * [Coffee], [Globe], [Heart] and [Mail] have no board (the About screen, #284), nor have
- * [CutLeft] and [CutRight] (the editor's quick actions, #293); they are drawn in the same style.
+ * [CutLeft] and [CutRight] (the editor's quick actions, #293), nor [Cut] and [Paste] (the clip
+ * tools, #340); they are drawn in the same style.
  * Tint them with [ClipraIcon]. [Logo] keeps its own colours and [Crown] is only for Clipra Pro.
  */
 object ClipraIcons {
@@ -48,6 +49,9 @@ object ClipraIcons {
     @DrawableRes val Crop = R.drawable.designsystem_ic_crop
 
     @DrawableRes val Crown = R.drawable.designsystem_ic_crown
+
+    /** Cuts the selected clip, to paste it elsewhere (#340). */
+    @DrawableRes val Cut = R.drawable.designsystem_ic_cut
 
     /** Removes the part of a clip before the playhead (#293). */
     @DrawableRes val CutLeft = R.drawable.designsystem_ic_cut_left
@@ -133,6 +137,9 @@ object ClipraIcons {
 
     @DrawableRes val OnDevice = R.drawable.designsystem_ic_on_device
 
+    /** Pastes a copied or cut clip at the playhead (#340). */
+    @DrawableRes val Paste = R.drawable.designsystem_ic_paste
+
     @DrawableRes val Pause = R.drawable.designsystem_ic_pause
 
     @DrawableRes val Play = R.drawable.designsystem_ic_play
@@ -212,6 +219,7 @@ object ClipraIcons {
         "copy" to Copy,
         "crop" to Crop,
         "crown" to Crown,
+        "cut" to Cut,
         "cut_left" to CutLeft,
         "cut_right" to CutRight,
         "cutout" to Cutout,
@@ -251,6 +259,7 @@ object ClipraIcons {
         "muted" to Muted,
         "notification" to Notification,
         "on_device" to OnDevice,
+        "paste" to Paste,
         "pause" to Pause,
         "play" to Play,
         "projects" to Projects,

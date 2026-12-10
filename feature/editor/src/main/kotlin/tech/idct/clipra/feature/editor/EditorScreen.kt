@@ -123,6 +123,10 @@ class EditorCallbacks(
     val onStepFrame: (forward: Boolean) -> Unit = {},
     /** Moves a layer to [toIndex] (0 = L1), from the quick actions' Layer order (#293). */
     val onMoveLayer: (layerId: String, toIndex: Int) -> Unit = { _, _ -> },
+    /** Copy, Cut and Paste of the selected clip (#340); Paste puts it at the playhead. */
+    val onCopy: () -> Unit = {},
+    val onCut: () -> Unit = {},
+    val onPaste: () -> Unit = {},
 )
 
 /**
@@ -201,7 +205,7 @@ fun EditorScreen(
                 VoiceoverPanel(voiceover, callbacks.voiceover)
             } else {
                 state.selectedClipId?.let { QuickActions(project, it, state.playheadUs, callbacks) }
-                Tools(state.selectedClipId != null, callbacks)
+                Tools(state.selectedClipId != null, state.canPaste, callbacks)
             }
         }
         SnackbarHost(
@@ -343,10 +347,23 @@ private class Tool(val item: NavItem, val action: () -> Unit)
 private fun tool(label: Int, icon: Int, action: () -> Unit) =
     Tool(NavItem(stringResource(label), icon), action)
 
+/** Paste (#340): the copied clip at the playhead. */
 @Composable
-private fun Tools(clipSelected: Boolean, callbacks: EditorCallbacks) {
+private fun pasteTool(callbacks: EditorCallbacks) =
+    tool(R.string.editor_tool_paste, ClipraIcons.Paste, callbacks.onPaste)
+
+/**
+ * The tool strip: the main tools with nothing selected, the clip tools with a clip selected.
+ * The strips have no disabled state, so Paste (#340) is on them only while a clip is copied.
+ */
+@Composable
+private fun Tools(clipSelected: Boolean, canPaste: Boolean, callbacks: EditorCallbacks) {
     var adding by remember { mutableStateOf(false) }
-    val tools = if (clipSelected) clipTools(callbacks) else mainTools(callbacks) { adding = true }
+    val tools = if (clipSelected) {
+        clipTools(callbacks, canPaste)
+    } else {
+        mainTools(callbacks, canPaste) { adding = true }
+    }
     Box {
         key(clipSelected) {
             ToolStrip(
@@ -397,12 +414,17 @@ private fun Tools(clipSelected: Boolean, callbacks: EditorCallbacks) {
     }
 }
 
-/** With nothing selected (Editor--no-clip-selected). */
+/** With nothing selected (Editor--no-clip-selected); Paste after Add while a clip is copied. */
 @Composable
-private fun mainTools(callbacks: EditorCallbacks, onAdd: () -> Unit): List<Tool> {
+private fun mainTools(
+    callbacks: EditorCallbacks,
+    canPaste: Boolean,
+    onAdd: () -> Unit,
+): List<Tool> {
     val open = callbacks.onTool
-    return listOf(
+    return listOfNotNull(
         tool(R.string.editor_tool_add, ClipraIcons.Add, onAdd),
+        pasteTool(callbacks).takeIf { canPaste },
         tool(R.string.editor_tool_audio, ClipraIcons.Audio) { open(EditorTool.Audio) },
         tool(R.string.editor_tool_text, ClipraIcons.Text) { open(EditorTool.Text) },
         tool(R.string.editor_tool_layers, ClipraIcons.Layers, callbacks.onLayers),
@@ -423,11 +445,14 @@ private fun mainTools(callbacks: EditorCallbacks, onAdd: () -> Unit): List<Tool>
     )
 }
 
-/** With a clip selected, in the Editor board's order. */
+/**
+ * With a clip selected, in the Editor board's order; Copy, Cut and Paste (#340), which no board
+ * shows, after Duplicate.
+ */
 @Composable
-private fun clipTools(callbacks: EditorCallbacks): List<Tool> {
+private fun clipTools(callbacks: EditorCallbacks, canPaste: Boolean): List<Tool> {
     val open = callbacks.onTool
-    return listOf(
+    return listOfNotNull(
         tool(R.string.editor_tool_split, ClipraIcons.Split, callbacks.onSplit),
         tool(R.string.editor_tool_speed, ClipraIcons.Speed) { open(EditorTool.Speed) },
         tool(R.string.editor_tool_audio, ClipraIcons.Audio) { open(EditorTool.Audio) },
@@ -442,6 +467,9 @@ private fun clipTools(callbacks: EditorCallbacks): List<Tool> {
         tool(R.string.editor_tool_stabilize, ClipraIcons.Stabilize) { open(EditorTool.Stabilize) },
         tool(R.string.editor_tool_linked, ClipraIcons.Link, callbacks.onLinked),
         tool(R.string.editor_tool_duplicate, ClipraIcons.Duplicate, callbacks.onDuplicate),
+        tool(R.string.editor_tool_copy, ClipraIcons.Copy, callbacks.onCopy),
+        tool(R.string.editor_tool_cut, ClipraIcons.Cut, callbacks.onCut),
+        pasteTool(callbacks).takeIf { canPaste },
         tool(R.string.editor_tool_delete, ClipraIcons.Delete, callbacks.onDelete),
         tool(R.string.editor_tool_crop, ClipraIcons.Crop, callbacks.onCrop),
         tool(R.string.editor_tool_freeze, ClipraIcons.Freeze, callbacks.onFreeze),

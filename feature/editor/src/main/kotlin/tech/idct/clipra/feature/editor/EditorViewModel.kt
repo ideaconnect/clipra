@@ -72,6 +72,7 @@ import tech.idct.clipra.core.model.edit.AddLayer
 import tech.idct.clipra.core.model.edit.AddSound
 import tech.idct.clipra.core.model.edit.AddText
 import tech.idct.clipra.core.model.edit.AddToMosaic
+import tech.idct.clipra.core.model.edit.CopiedClips
 import tech.idct.clipra.core.model.edit.CutClip
 import tech.idct.clipra.core.model.edit.DeleteClip
 import tech.idct.clipra.core.model.edit.DuplicateClip
@@ -86,6 +87,7 @@ import tech.idct.clipra.core.model.edit.LinkClips
 import tech.idct.clipra.core.model.edit.MoveClip
 import tech.idct.clipra.core.model.edit.MoveKeyframe
 import tech.idct.clipra.core.model.edit.MoveLayer
+import tech.idct.clipra.core.model.edit.PasteClips
 import tech.idct.clipra.core.model.edit.PasteColor
 import tech.idct.clipra.core.model.edit.RelinkMedia
 import tech.idct.clipra.core.model.edit.ReplaceMedia
@@ -149,6 +151,8 @@ data class EditorUiState(
      * it takes the missing media's place.
      */
     val relinkCandidate: RelinkCandidate? = null,
+    /** Copy or Cut (#340) kept a clip, which Paste puts at the playhead. */
+    val canPaste: Boolean = false,
 )
 
 /**
@@ -234,6 +238,12 @@ class EditorViewModel @Inject constructor(
 
     /** Counts the requests to look at the media files again (#213), see [recheckMedia]. */
     private val mediaChecks = MutableStateFlow(0)
+
+    /**
+     * What Copy or Cut (#340) kept for Paste. It belongs to the open editor and goes with it:
+     * there is no paste into another project.
+     */
+    private var clipboard: CopiedClips? = null
 
     val state: StateFlow<EditorUiState> = mutableState.asStateFlow()
 
@@ -453,6 +463,62 @@ class EditorViewModel @Inject constructor(
                 selectedClipId = kept?.id,
                 playheadUs = kept?.takeIf { edge == Edge.Start }?.startUs ?: state.playheadUs,
             )
+        }
+    }
+
+    /**
+     * Copy (#340): keeps the selected clip for Paste, with the clips Delete would take along with
+     * it, as they are now. A locked layer's clip can be copied too, since nothing changes.
+     */
+    fun copyClip() {
+        val copied = selectedCopy() ?: return
+        clipboard = copied
+        mutableState.update { it.copy(canPaste = true) }
+    }
+
+    /**
+     * Cut (#340): Copy, then Delete, as Delete has it (one undo step). The clipboard changes
+     * only when the Delete went through: on a locked layer it keeps what it had.
+     */
+    fun cutClip() {
+        val opened = session ?: return
+        val copied = selectedCopy() ?: return
+        val refused = opened.edit(DeleteClip(copied.clipId, ripple = state.value.ripple))
+        if (refused != null) {
+            mutableState.update { it.copy(message = refused.toMessage()) }
+            return
+        }
+        clipboard = copied
+        mutableState.update { it.copy(canPaste = true) }
+    }
+
+    /**
+     * Paste (#340): the copied clip at the playhead, and the clips that came with it at their
+     * offsets from it, as one undo step. Its copy is selected.
+     */
+    fun pasteClip() {
+        val copied = clipboard ?: return
+        val opened = session ?: return
+        // The copied clip's copy gets the first new id.
+        val pastedId = randomId()
+        val ids = (sequenceOf(pastedId) + generateSequence(::randomId)).iterator()
+        val refused = opened.edit(PasteClips(copied, state.value.playheadUs, ids::next))
+        if (refused != null) {
+            mutableState.update { it.copy(message = refused.toMessage()) }
+            return
+        }
+        mutableState.update { it.copy(selectedClipId = pastedId, linkingFrom = null) }
+    }
+
+    /** The selected clip and what goes with it, from the project as the session has it now. */
+    private fun selectedCopy(): CopiedClips? {
+        val clipId = state.value.selectedClipId ?: return null
+        val project = session?.project ?: return null
+        return try {
+            CopiedClips.of(project, clipId)
+        } catch (refused: EditRejected) {
+            mutableState.update { it.copy(message = refused.toMessage()) }
+            null
         }
     }
 

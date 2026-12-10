@@ -10,6 +10,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -17,6 +19,9 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -862,5 +867,63 @@ class EditorScreenTest {
         showVoiceover(VoiceoverState())
         compose.onNodeWithText("Nagraj lektora").assertExists()
         compose.onRoot().captureRoboImage(roborazziOptions = options)
+    }
+
+    /** The labels of a tool strip's tools, in their order. */
+    private fun toolLabels(strip: String): List<String> =
+        compose.onAllNodes(hasAnyAncestor(hasTestTag(strip)) and hasClickAction())
+            .fetchSemanticsNodes()
+            .mapNotNull { node -> node.config.getOrNull(SemanticsProperties.Text)?.joinToString() }
+
+    /** The labels from [first] on, [count] of them. */
+    private fun List<String>.from(first: String, count: Int): List<String> =
+        drop(indexOf(first)).take(count)
+
+    /**
+     * Copy and Cut follow Duplicate in the clip tools (#340). Paste is there, and after Add in
+     * the main tools, only while a clip is copied: the strips have no disabled state. Each tool
+     * calls its own callback.
+     */
+    @Test
+    fun copyCutAndPasteFollowDuplicateAndPasteWaitsForACopy() {
+        Locale.setDefault(Locale.US)
+        val calls = mutableListOf<String>()
+        var state by mutableStateOf(EditorUiState(project = project, loaded = true))
+        showQuickActions(
+            { state },
+            EditorCallbacks(
+                onClose = {}, onExport = {}, onTool = {}, onPlayPause = {}, onUndo = {},
+                onRedo = {}, onPickVisual = {}, onPickAudio = {}, onPickReplacement = {},
+                onSplit = {}, onDuplicate = {}, onDelete = {}, onFreeze = {}, onExtract = {},
+                onLayers = {}, onCrop = {}, onDismissMessage = {},
+                timeline = noop.timeline,
+                onCopy = { calls += "copy" },
+                onCut = { calls += "cut" },
+                onPaste = { calls += "paste" },
+            ),
+        )
+        assertEquals(listOf("Add", "Audio"), toolLabels("main-tools").take(2))
+        compose.onNodeWithText("Paste").assertDoesNotExist()
+
+        state = state.copy(selectedClipId = "sunset")
+        assertEquals(
+            listOf("Duplicate", "Copy", "Cut", "Delete"),
+            toolLabels("clip-tools").from("Duplicate", 4),
+        )
+        compose.onNodeWithText("Paste").assertDoesNotExist()
+        compose.onNodeWithText("Copy").performScrollTo().performClick()
+        compose.onNodeWithText("Cut").performScrollTo().performClick()
+
+        state = state.copy(canPaste = true)
+        assertEquals(
+            listOf("Duplicate", "Copy", "Cut", "Paste", "Delete"),
+            toolLabels("clip-tools").from("Duplicate", 5),
+        )
+        compose.onNodeWithText("Paste").performScrollTo().performClick()
+
+        state = state.copy(selectedClipId = null)
+        assertEquals(listOf("Add", "Paste", "Audio"), toolLabels("main-tools").take(3))
+        compose.onNodeWithText("Paste").performClick()
+        assertEquals(listOf("copy", "cut", "paste", "paste"), calls)
     }
 }

@@ -44,6 +44,10 @@
     <string name="editor_tool_mask">Mask</string>
     <string name="editor_tool_layer">Layer</string>
     <string name="editor_tool_duplicate">Duplicate</string>
+    <!-- Copy, Cut and Paste of a clip (#340); Paste puts it at the playhead -->
+    <string name="editor_tool_copy">Copy</string>
+    <string name="editor_tool_cut">Cut</string>
+    <string name="editor_tool_paste">Paste</string>
     <string name="editor_tool_delete">Delete</string>
     <string name="editor_tool_freeze">Freeze</string>
     <string name="editor_tool_speed">Speed</string>
