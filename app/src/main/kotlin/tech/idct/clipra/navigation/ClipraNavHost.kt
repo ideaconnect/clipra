@@ -138,6 +138,10 @@ fun ClipraNavHost(
                     null
                 },
                 proOffer = { proState().let { ProOffer(owned = it.owned, price = it.price) } },
+                // An imported project's media is on another device until found here (#339).
+                onOpenImportedProject = {
+                    navController.navigate(EditorRoute(it, findMissing = true))
+                },
             ),
             NewProjectActions(
                 onBack = { navController.popBackStack() },

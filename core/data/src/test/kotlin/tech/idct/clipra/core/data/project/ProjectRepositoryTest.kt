@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -14,6 +15,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -25,16 +27,20 @@ import tech.idct.clipra.core.data.db.ClipraDatabase
 import tech.idct.clipra.core.model.AspectRatio
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
+import tech.idct.clipra.core.model.Effect
 import tech.idct.clipra.core.model.Format
+import tech.idct.clipra.core.model.FrameRate
 import tech.idct.clipra.core.model.Layer
 import tech.idct.clipra.core.model.Layout
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
+import tech.idct.clipra.core.model.ProjectJson
 import tech.idct.clipra.core.model.Resolution
 import tech.idct.clipra.core.model.edit.AddClip
 import tech.idct.clipra.core.model.edit.EditRejected
 import tech.idct.clipra.core.model.edit.LayerTarget
+import tech.idct.clipra.core.model.edit.RelinkMedia
 import tech.idct.clipra.core.model.edit.SetLayerLocked
 import java.io.File
 
@@ -208,5 +214,133 @@ class ProjectRepositoryTest {
         assertFalse(voice.exists())
         // Media picked from the phone is never deleted.
         assertTrue(picked.exists())
+    }
+
+    /**
+     * A project made on Clipra Desktop opens here (#339). The file is the desktop's own: written
+     * by its `ProjectJson` (`clipra-model`), with its media linked by a `file://` URI and named
+     * by the desktop's fingerprint of the file, which `MediaInspector` computes the same
+     * (`MediaInspectorTest.theFingerprintIsTheDesktops`).
+     */
+    @Test
+    fun aProjectFileFromTheDesktopOpensWithItsMediaFoundByFingerprint() = runTest {
+        val document = javaClass.getResource("/desktop-night-tram.json")!!.readText()
+
+        val imported = repository.import(document)
+
+        assertNotEquals("6f1c2a9e-0d4b-4c1e-9a7f-3b2d1e0c5a48", imported.id)
+        assertEquals(imported, repository.load(imported.id))
+        assertEquals(listOf("Night tram"), repository.observeRecent().first().map { it.name })
+        assertEquals(AspectRatio.Landscape16x9, imported.format.ratio)
+        assertEquals(FrameRate.Fps25, imported.format.frameRate)
+        assertEquals(1_765_000_000_000, imported.createdAtMillis)
+        val tram = imported.media.single()
+        assertEquals(DESKTOP_TRAM_ID, tram.id)
+        assertEquals("file:///home/ola/Wideo/tramwaj%20noc%C4%85.mp4", tram.uri)
+        assertEquals("tramwaj nocą.mp4", tram.displayName)
+        assertEquals(3_145_851, tram.sizeBytes)
+        val video = imported.layers[0].clips.single()
+        assertEquals(MediaRef(DESKTOP_TRAM_ID, 1_000_000, 7_000_000), video.source)
+        assertEquals(listOf(Effect("warm", 0.6f)), video.effects)
+        // The desktop's length of In (#332) is kept.
+        assertEquals(300_000L, imported.layers[1].clips.single().animation?.enterUs)
+
+        // Found on this phone: the same file has the same fingerprint, so only the link changes
+        // and every clip comes back as the desktop left it.
+        val found = tram.copy(uri = "content://media/picker/0/video/77")
+        val session = repository.open(imported.id, backgroundScope)!!
+        assertNull(session.edit(RelinkMedia(DESKTOP_TRAM_ID, found)))
+        session.flush()
+        val relinked = repository.load(imported.id)!!
+        assertEquals(listOf(found), relinked.media)
+        assertEquals(imported.layers, relinked.layers)
+    }
+
+    @Test
+    fun theSameFileImportedTwiceGivesTwoProjects() = runTest {
+        val document = javaClass.getResource("/desktop-night-tram.json")!!.readText()
+
+        val first = repository.import(document)
+        val second = repository.import(document)
+
+        assertNotEquals(first.id, second.id)
+        assertEquals(2, repository.observeRecent().first().size)
+    }
+
+    /** A project's own file, saved on this phone and taken back in, is the same project. */
+    @Test
+    fun aProjectSavedHereImportsAsItWas() = runTest {
+        val project = repository.create("Lisbon weekend", Format(ratio = AspectRatio.Square1x1))
+        val video = MediaAsset("v", "content://media/picker/0/video/42", MediaKind.Video)
+        repository.save(project.copy(media = listOf(video)))
+        val saved = repository.load(project.id)!!
+
+        val imported = repository.import(ProjectJson().encode(saved))
+
+        assertEquals(saved.copy(id = imported.id), imported)
+    }
+
+    /** Deleting an import never deletes a voiceover: it belongs to the project it came from. */
+    @Test
+    fun anImportedProjectOwnsNoRecordings() = runTest {
+        val voice = File(folder.newFolder("recordings"), "a.m4a").apply { writeText("voice") }
+        val project = repository.create("Voiceover", Format())
+        val recording = MediaAsset("a", voice.toURI().toString(), MediaKind.Audio, recorded = true)
+        val document = ProjectJson().encode(project.copy(media = listOf(recording)))
+
+        val imported = repository.import(document)
+        assertFalse(imported.media.single().recorded)
+        repository.delete(imported.id)
+
+        assertTrue(voice.exists())
+    }
+
+    @Test
+    fun aFileFromANewerClipraIsRefused() = runTest {
+        val document = javaClass.getResource("/desktop-night-tram.json")!!.readText()
+            .replace("\"version\":1", "\"version\":99")
+
+        assertThrows(ProjectJson.NewerVersionException::class.java) {
+            runBlocking { repository.import(document) }
+        }
+        assertEquals(emptyList<ProjectSummary>(), repository.observeRecent().first())
+    }
+
+    @Test
+    fun aFileThatIsNotAProjectIsRefused() = runTest {
+        for (document in listOf("", "not json", "[]", "{}", "{\"name\":\"No id\"}")) {
+            assertThrows(document, Exception::class.java) {
+                runBlocking { repository.import(document) }
+            }
+        }
+        assertEquals(emptyList<ProjectSummary>(), repository.observeRecent().first())
+    }
+
+    /** Ids name files in the caches, so one that is a path would write outside them. */
+    @Test
+    fun idsThatAreNotPlainNamesAreRefused() = runTest {
+        val project = repository.create("Paths", Format())
+        val clip = Clip(id = "c1", type = ClipType.Video, startUs = 0, durationUs = 1_000_000)
+        val unsafe = listOf(
+            project.copy(media = listOf(MediaAsset("../../files/x", "file:///x", MediaKind.Video))),
+            project.copy(layers = listOf(Layer("L1", clips = listOf(clip.copy(id = "a/b"))))),
+            project.copy(
+                layers = listOf(
+                    Layer("L1", clips = listOf(clip.copy(source = MediaRef("..", 0, 1)))),
+                ),
+            ),
+        )
+        for (document in unsafe.map { ProjectJson().encode(it) }) {
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { repository.import(document) }
+            }
+        }
+        assertEquals(listOf(project.id), repository.observeRecent().first().map { it.id })
+    }
+
+    private companion object {
+        /** The desktop's fingerprint of the tram video in `desktop-night-tram.json`. */
+        const val DESKTOP_TRAM_ID =
+            "5da8c3c3b345dea82b32236150c8894d2036912181cbae24241dc88f0e28d985"
     }
 }

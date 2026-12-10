@@ -87,16 +87,22 @@ class HomeActions(
     val onScreenIndex: (() -> Unit)? = null,
     /** Clipra Pro for the tablet header (#71): owned, or its price from Google Play. */
     val proOffer: @Composable () -> ProOffer = { ProOffer() },
+    /** A project just imported from a file (#339): the editor, on finding its media. */
+    val onOpenImportedProject: (String) -> Unit = onOpenProject,
 )
 
 /** What the on-device AI card says; the AI models issue (#43) supplies the real status. */
 data class AiStatus(val ready: Boolean, val summary: String)
 
-/** The project menu's actions on Home. */
+/** The project menu's actions on Home, and Import project beside the projects. */
 class ProjectActions(
     val onRename: (ProjectSummary) -> Unit,
     val onDuplicate: (ProjectSummary) -> Unit,
     val onDelete: (ProjectSummary) -> Unit,
+    /** Saves the project's file to Download/Clipra (#339). */
+    val onSaveFile: (ProjectSummary) -> Unit = {},
+    /** Picks a project file to import (#339). */
+    val onImport: () -> Unit = {},
 )
 
 /**
@@ -133,7 +139,12 @@ fun HomeScreen(
             fullWidth { NewProjectCard(actions.onNewProject) }
             fullWidth { QuickActions(actions) }
             fullWidth { AiCard(aiStatus, actions.onModels) }
-            fullWidth { RecentHeader(recent?.size ?: 0) }
+            fullWidth {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.weight(1f)) { RecentHeader(recent?.size ?: 0) }
+                    ImportProject(projectActions.onImport)
+                }
+            }
             if (recent != null && recent.isEmpty()) {
                 fullWidth {
                     Text(
@@ -387,6 +398,16 @@ internal fun RecentHeader(count: Int) {
     }
 }
 
+/** "Import project": a project file from Clipra Desktop or another phone (#339). */
+@Composable
+internal fun ImportProject(onImport: () -> Unit) {
+    TextAction(
+        text = stringResource(R.string.home_import),
+        onClick = onImport,
+        modifier = Modifier.testTag("import-project"),
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ProjectCard(
@@ -400,6 +421,7 @@ internal fun ProjectCard(
     var menu by remember { mutableStateOf(false) }
     val rename = stringResource(R.string.home_menu_rename)
     val duplicate = stringResource(R.string.home_menu_duplicate)
+    val saveFile = stringResource(R.string.home_menu_save_file)
     val delete = stringResource(R.string.home_menu_delete)
     Box {
         Column(
@@ -414,6 +436,10 @@ internal fun ProjectCard(
                         },
                         CustomAccessibilityAction(duplicate) {
                             actions.onDuplicate(project)
+                            true
+                        },
+                        CustomAccessibilityAction(saveFile) {
+                            actions.onSaveFile(project)
                             true
                         },
                         CustomAccessibilityAction(delete) {
@@ -451,6 +477,14 @@ internal fun ProjectCard(
                 menu = false
                 actions.onDuplicate(project)
             })
+            DropdownMenuItem(
+                text = { Text(saveFile) },
+                onClick = {
+                    menu = false
+                    actions.onSaveFile(project)
+                },
+                modifier = Modifier.testTag("save-project-file"),
+            )
             DropdownMenuItem(text = { Text(delete, color = colors.danger) }, onClick = {
                 menu = false
                 actions.onDelete(project)

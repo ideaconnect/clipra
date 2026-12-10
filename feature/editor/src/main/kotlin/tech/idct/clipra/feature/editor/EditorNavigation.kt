@@ -77,13 +77,16 @@ import kotlin.math.abs
 /**
  * The editor for [projectId]; null opens the placeholder board (debug screen index). With
  * [pickMedia] it opens on the photo picker, and with [autoCaptions] too, Auto captions follows
- * once the media picked there brings sound (Home's "Auto captions", #231).
+ * once the media picked there brings sound (Home's "Auto captions", #231). With [findMissing]
+ * the Missing media sheet opens once, when media is missing: a project imported from a file
+ * (#339), whose media is on another device until it is found here.
  */
 @Serializable
 data class EditorRoute(
     val projectId: String? = null,
     val pickMedia: Boolean = false,
     val autoCaptions: Boolean = false,
+    val findMissing: Boolean = false,
 )
 
 @Serializable
@@ -125,7 +128,8 @@ fun NavGraphBuilder.editorScreens(screen: @Composable (Board) -> Unit, actions: 
             screen(EditorBoards.editor)
         } else {
             val saved = entry.savedStateHandle
-            val findMissing by saved.getStateFlow(FIND_MISSING, false)
+            // The route asks once: the sheet shown, the saved state says no more.
+            val findMissing by saved.getStateFlow(FIND_MISSING, route.findMissing)
                 .collectAsStateWithLifecycle()
             EditorRoute(
                 actions,

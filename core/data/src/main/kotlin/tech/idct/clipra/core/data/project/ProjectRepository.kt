@@ -12,6 +12,7 @@ import tech.idct.clipra.core.model.AspectRatio
 import tech.idct.clipra.core.model.Format
 import tech.idct.clipra.core.model.Layout
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.ProjectJson
 import tech.idct.clipra.core.model.Resolution
 import java.io.File
 import java.net.URI
@@ -88,6 +89,30 @@ class ProjectRepository @Inject constructor(
     }
 
     /**
+     * Takes in a project file that Clipra wrote, on this phone, another one or Clipra Desktop
+     * (#339), as a new project: it gets a new id, so the same file imported twice gives two
+     * projects, and keeps everything else. Its media is found again on this phone in the editor
+     * (Find file), where the same file, by its fingerprint, only changes the link.
+     *
+     * Fields only a newer or a desktop Clipra knows are not kept (ADR 0008). Throws
+     * [ProjectJson.NewerVersionException] for a project from a newer Clipra, and another exception
+     * for a file that isn't a project this Clipra can read.
+     */
+    suspend fun import(document: String): Project = withContext(io) {
+        val read = json.decode(document)
+        require(read.hasPlainIds()) { "A media or clip id is not a plain name" }
+        val project = read.copy(
+            id = UUID.randomUUID().toString(),
+            // Its voiceovers belong to the project it came from, if they are on this phone at
+            // all: deleting the import never deletes their files.
+            media = read.media.map { it.copy(recorded = false) },
+        )
+        files.write(project)
+        index.upsert(project.toIndexEntry(clock.nowMillis()))
+        project
+    }
+
+    /**
      * Deletes the project, and the voiceovers recorded for it (#41) that no other project (a
      * duplicate) uses. When another project can't be read, its recordings may be in it: they stay.
      */
@@ -111,6 +136,17 @@ class ProjectRepository @Inject constructor(
     suspend fun open(id: String, scope: CoroutineScope): ProjectSession? {
         val project = load(id) ?: return null
         return ProjectSession(project, scope, save = ::save)
+    }
+
+    /**
+     * Media and clip ids name files in the caches (a proxy, a transcription's sound), so a
+     * project from a file may only have plain names there: no path, nothing that climbs out.
+     */
+    private fun Project.hasPlainIds(): Boolean {
+        val clips = layers.flatMap { it.clips }
+        val ids = media.map { it.id } + clips.map { it.id } +
+            clips.flatMap { listOfNotNull(it.source?.mediaId, it.frozenFrom?.mediaId) }
+        return ids.all { PLAIN_ID.matches(it) }
     }
 
     private fun Project.toIndexEntry(nowMillis: Long): ProjectIndexEntry {
@@ -142,4 +178,11 @@ class ProjectRepository @Inject constructor(
 
     private inline fun <reified E : Enum<E>> enumOrDefault(name: String, default: E): E =
         enumValues<E>().firstOrNull { it.name == name } ?: default
+
+    private companion object {
+        val json = ProjectJson()
+
+        /** Letters, digits, '-', '_' and '.', not starting with a dot: a file name, no path. */
+        val PLAIN_ID = Regex("[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}")
+    }
 }
