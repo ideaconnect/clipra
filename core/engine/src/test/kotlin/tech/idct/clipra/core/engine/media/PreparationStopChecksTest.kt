@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -20,6 +22,8 @@ import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.Speed
 import tech.idct.clipra.core.models.ModelStore
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
  * The export's stop check asked before each unit of work, outside the step's own lock (#323):
@@ -32,6 +36,10 @@ import tech.idct.clipra.core.models.ModelStore
  * class's API 34 with API 29: the copies it reaches are made only below Android 12
  * (`DecodedSounds.NEEDED`,
  * `core/engine/src/main/kotlin/tech/idct/clipra/core/engine/media/DecodedSounds.kt:342`).
+ *
+ * The noise reduction asks inside its own lock, at every block of each of its two passes. Its
+ * test puts a recording into the cache, which the noise reduction reads without a decode, so it
+ * makes its file here and the checks of both passes are counted.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
@@ -127,5 +135,34 @@ class PreparationStopChecksTest {
         val stop = Check(stopAt = 2)
         runBlocking { sounds.prepareAll(project, stop) }
         assertEquals("The media after the stop were asked", 2, stop.asks)
+    }
+
+    @Test
+    fun theNoiseReductionAsksAtEveryBlockOfBothPasses() {
+        val asset = sound("noisy")
+        // A recording in the cache already, so nothing is decoded (Robolectric can't).
+        val samples = FloatArray(RECORDED_SECONDS * RATE) {
+            (0.3 * sin(2 * PI * 440 * it / RATE)).toFloat()
+        }
+        val recorded = cache.voiceRecorded(asset.id).apply { parentFile?.mkdirs() }
+        WavWriter(recorded, RATE).use { it.write(samples, samples.size) }
+        val blocks = (samples.size + BLOCK - 1) / BLOCK
+        val voices = VoiceCleaner(context, cache, ModelStore(folder.newFolder("models")))
+
+        val goOn = Check()
+        assertNotNull(voices.prepare(asset, null, 0.5f, goOn))
+        // Once per block in the pass that learns the noise and in the one that gates it.
+        assertTrue("${goOn.asks} asks for $blocks blocks", goOn.asks >= 2 * blocks)
+    }
+
+    private companion object {
+        /** The blocks the noise reduction reads at a time (`VoiceCleaner`'s). */
+        const val BLOCK = 8_192
+
+        /** Many blocks in each pass. */
+        const val RECORDED_SECONDS = 10
+
+        /** The rate of the cache's recordings, mono. */
+        const val RATE = 48_000
     }
 }
