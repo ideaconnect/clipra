@@ -199,7 +199,7 @@
     <string name="effects_mask_tracking_face">Tracking face</string>
     <string name="effects_mask_no_face">No face found in this clip</string>
     <string name="effects_mask_track_failed">Couldn\'t track the face in this clip</string>
-    <string name="effects_mask_clip_changed">The clip changed while its face was tracked</string>
+    <string name="effects_mask_clip_changed">The clip changed during tracking</string>
     <string name="effects_adjustment_clip">Adjustment clip</string>
     <string name="reframe_subtitle">%1$s · %2$s → %3$s</string>
     <string name="reframe_source">Source %1$s · %2$s</string>

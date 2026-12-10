@@ -1,5 +1,6 @@
 package tech.idct.clipra.feature.effects.masks
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -30,6 +31,7 @@ import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.feature.effects.assertNoTextCut
 import java.util.Locale
 
 /** The Masks board: Mosaic inside an oval over the face (design/screens/phone/Masks.png). */
@@ -73,6 +75,9 @@ class MasksScreenTest {
 
     private val follows = mutableListOf<Boolean>()
 
+    /** The Follow face card's note; a test may change it once the screen shows. */
+    private val shownNote = mutableStateOf<FollowFaces.Note?>(null)
+
     private fun show(
         mask: Mask,
         locale: Locale = Locale.US,
@@ -82,6 +87,7 @@ class MasksScreenTest {
         effects: List<Effect> = listOf(Effect("mosaic", 1f)),
     ) {
         Locale.setDefault(locale)
+        shownNote.value = note
         val project = project(mask, effects)
         compose.setContent {
             ClipraTheme {
@@ -91,7 +97,7 @@ class MasksScreenTest {
                         project.layers[0].clips[0],
                         loaded = true,
                         tracking = tracking,
-                        note = note,
+                        note = shownNote.value,
                     ),
                     mask = mask,
                     strength = effects.firstOrNull()?.strength ?: 1f,
@@ -206,7 +212,28 @@ class MasksScreenTest {
     @Test
     fun theClipChangedWhileItWasTracked() {
         show(Mask(MaskShape.Oval), note = FollowFaces.Note.Changed)
-        compose.onNodeWithText("The clip changed while its face was tracked").assertExists()
+        compose.onNodeWithText("The clip changed during tracking").assertExists()
         compose.onNodeWithTag("mask-follow-face").assertIsOff()
+    }
+
+    /**
+     * Every note fits the card on a 360 dp phone, without "…" (#336). Only the note is checked:
+     * the card's default note is cut at 360 dp already (#371).
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xhdpi")
+    fun everyNoteFitsA360DpPhone() = assertEveryNoteFits(Locale.US)
+
+    @Test
+    @Config(qualifiers = "pl-w360dp-h740dp-xhdpi")
+    fun everyNoteFitsA360DpPhoneInPolish() = assertEveryNoteFits(Locale.forLanguageTag("pl-PL"))
+
+    private fun assertEveryNoteFits(locale: Locale) {
+        show(Mask(MaskShape.Oval), locale)
+        FollowFaces.Note.entries.forEach { note ->
+            shownNote.value = note
+            compose.waitForIdle()
+            compose.assertNoTextCut(tag = "mask-follow-note")
+        }
     }
 }

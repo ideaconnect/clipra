@@ -204,8 +204,8 @@
     <string name="effects_mask_tracking">Śledzenie twarzy %1$d%%</string>
     <string name="effects_mask_tracking_face">Śledzi twarz</string>
     <string name="effects_mask_no_face">W tym klipie nie znaleziono twarzy</string>
-    <string name="effects_mask_track_failed">Nie udało się śledzić twarzy w tym klipie</string>
-    <string name="effects_mask_clip_changed">Klip zmienił się podczas śledzenia twarzy</string>
+    <string name="effects_mask_track_failed">Nie udało się śledzić twarzy</string>
+    <string name="effects_mask_clip_changed">Klip zmienił się podczas śledzenia</string>
     <string name="effects_adjustment_clip">Klip korekcji</string>
     <string name="reframe_subtitle">%1$s · %2$s → %3$s</string>
     <string name="reframe_source">Źródło %1$s · %2$s</string>
