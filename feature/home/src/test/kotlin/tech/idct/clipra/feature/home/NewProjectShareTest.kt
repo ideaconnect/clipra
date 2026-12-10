@@ -66,6 +66,7 @@ class NewProjectShareTest {
             onCreatedWithShared = { id, links -> createdWithShared = id to links },
             onLeaveShare = { leaves++ },
         )
+        val viewModel = NewProjectViewModel(repository, SavedStateHandle())
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
             ClipraTheme {
@@ -73,7 +74,7 @@ class NewProjectShareTest {
                     actions = actions,
                     captions = false,
                     shared = shared,
-                    viewModel = NewProjectViewModel(repository, SavedStateHandle()),
+                    viewModel = viewModel,
                 )
             }
         }
