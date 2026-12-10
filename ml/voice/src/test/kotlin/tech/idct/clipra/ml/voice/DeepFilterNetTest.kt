@@ -13,7 +13,7 @@ import kotlin.random.Random
 /**
  * The DeepFilterNet port against libDF: the FFT, the ERB bands, the features (values from the
  * Python prototype of libDF's pipeline), and a lossless round trip through the streaming STFT,
- * chunks included.
+ * chunks included. Its stop check is asked before each chunk.
  */
 class DeepFilterNetTest {
     @Test
@@ -107,6 +107,40 @@ class DeepFilterNetTest {
             for (i in 0 until count) peak = maxOf(peak, abs(buffer[i]))
         })
         assertEquals(0f, peak, 1e-6f)
+    }
+
+    @Test
+    fun theStopCheckIsAskedBeforeEachChunkAndStopsTheChunksAfterIt() {
+        // 25 s: 2502 frames, three chunks.
+        val input = FloatArray(25 * 48_000) { (sin(2 * PI * 440 * it / 48_000) * 0.5).toFloat() }
+        val frames = (input.size + DeepFilterNet.FFT) / DeepFilterNet.HOP
+        val silencing = DeepFilterModel { _, _, rows ->
+            DeepFilterModel.Estimate(FloatArray(rows * 32), FloatArray(rows * 96 * 10))
+        }
+
+        var asks = 0
+        DeepFilterNet(silencing).process(source(input), input.size.toLong(), { _, _ -> }, {}, {
+            asks++
+            false
+        })
+        assertEquals("one ask per chunk", 3, asks)
+
+        asks = 0
+        var written = 0
+        var progress = 0f
+        DeepFilterNet(silencing).process(
+            source(input),
+            input.size.toLong(),
+            { _, count -> written += count },
+            { progress = it },
+            { ++asks >= 2 },
+        )
+        assertEquals("The chunks after the stop were asked", 2, asks)
+        // The first chunk only, less the STFT's delay.
+        val firstChunk = DeepFilterNet.CHUNK * DeepFilterNet.HOP
+        val delay = DeepFilterNet.FFT - DeepFilterNet.HOP
+        assertEquals("written of ${input.size}", firstChunk - delay, written)
+        assertEquals(DeepFilterNet.CHUNK.toFloat() / frames, progress, 1e-6f)
     }
 
     @Test

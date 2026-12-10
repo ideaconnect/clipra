@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -28,6 +29,7 @@ import tech.idct.clipra.core.engine.media.Cutouts
 import tech.idct.clipra.core.engine.media.MediaCache
 import tech.idct.clipra.core.engine.media.Stabilizer
 import tech.idct.clipra.core.engine.media.VoiceCleaner
+import tech.idct.clipra.core.engine.media.WavWriter
 import tech.idct.clipra.core.engine.render.PauseGate
 import tech.idct.clipra.core.model.AudioSettings
 import tech.idct.clipra.core.model.Clip
@@ -37,6 +39,7 @@ import tech.idct.clipra.core.model.Layer
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
+import tech.idct.clipra.core.model.NoiseReduction
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.Speed
 import tech.idct.clipra.core.model.Stabilization
@@ -44,9 +47,12 @@ import tech.idct.clipra.core.model.VoiceCleanup
 import tech.idct.clipra.core.model.VoiceEngine
 import tech.idct.clipra.core.model.export.ExportSettings
 import tech.idct.clipra.core.models.ModelStore
+import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
  * A pause during the export's preparation (#323): [ExportRenderer.render] holds the work it does
@@ -58,10 +64,22 @@ import java.util.concurrent.atomic.AtomicBoolean
  * (`StabilizerPrepareAllTest.aMediaThatCantBeReadIsFailed`), a voice cleanup and the speech
  * finding make the cache's voice folder before they decode, a reversed sound makes its folder
  * before it decodes, and the masks throw the segmenter's missing native library. The loudness
- * measuring leaves nothing, so it has no test here. Nothing here reaches the stop checks inside
- * the voice, mask and sound copy steps; those run only in the instrumented tests. The render
- * never gets past Transformer here, since nothing runs the main looper it starts on, so every
- * test that gets that far ends it with a cancel.
+ * measuring leaves nothing, so it has no test here. The render never gets past Transformer
+ * here, since nothing runs the main looper it starts on, so every test that gets that far ends
+ * it with a cancel.
+ *
+ * The noise reduction is the one step whose stop checks inside the work are reached here: with
+ * its recording in the cache it decodes nothing, so
+ * `aPauseInsideTheNoiseReductionHoldsItUntilItResumes` and
+ * `aCancelInsideTheNoiseReductionEndsTheExportWithoutAnOpen` pause and cancel it between its
+ * blocks, through the export's own check, and
+ * `PreparationStopChecksTest.theNoiseReductionAsksAtEveryBlockOfBothPasses` counts the checks of
+ * both its passes. The checks inside the other steps are held by the instrumented tests:
+ * `CutoutsTest.aPausedExportHoldsTheMasksBetweenTheirBatches`,
+ * `NoiseReductionTest.aPauseHoldsTheVoiceCleanupBetweenItsBatches` and, below Android 12 only,
+ * `DecodedSoundsStopTest.aPausedExportHoldsTheCopyAtTheNextBuffer`. DeepFilterNet's own check
+ * between its chunks is tested by
+ * `DeepFilterNetTest.theStopCheckIsAskedBeforeEachChunkAndStopsTheChunksAfterIt`.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
@@ -109,6 +127,38 @@ class ExportPreparationPauseTest {
     /** A project of one stabilized clip of [asset]. */
     private fun stabilized(asset: MediaAsset) =
         project(asset, clip(asset).copy(stabilize = Stabilization()))
+
+    /** A project of one clip of [asset] with noise reduction. */
+    private fun noiseReduced(asset: MediaAsset) =
+        project(asset, clip(asset).copy(audio = AudioSettings(noiseReduction = NOISE)))
+
+    /**
+     * A sound media whose recording is in the cache already, [RECORDED_SECONDS] of a tone, so
+     * that the noise reduction decodes nothing (Robolectric can't) and reads it all.
+     */
+    private fun recorded(id: String): MediaAsset {
+        val asset = media(id, MediaKind.Audio)
+        val samples = FloatArray(RECORDED_SECONDS * RATE) {
+            (0.3 * sin(2 * PI * 440 * it / RATE)).toFloat()
+        }
+        val file = cache.voiceRecorded(id).apply { parentFile?.mkdirs() }
+        WavWriter(file, RATE).use { it.write(samples, samples.size) }
+        return asset
+    }
+
+    /**
+     * Closes [gate] inside the work, at the first progress above 0 that [progress] gets for
+     * [key]; the deferred gets that progress. The collector is unconfined, so it runs on the
+     * thread that reports, and the gate is closed before the work asks its next stop check. A
+     * poll from the test's thread would race the work, which is done in a fraction of a second.
+     */
+    private fun closeAtFirstProgress(
+        progress: StateFlow<Map<String, Float>>,
+        key: String,
+        gate: PauseGate,
+    ): Deferred<Float> = exports.async(Dispatchers.Unconfined) {
+        progress.first { (it[key] ?: 0f) > 0f }.getValue(key).also { gate.close() }
+    }
 
     /**
      * Renders [project] in [exports] with [renderer]; the deferred gets what the render threw
@@ -260,6 +310,63 @@ class ExportPreparationPauseTest {
         withTimeout(ENDS_WITHIN_MS) { export.join() }
     }
 
+    /**
+     * The noise reduction waits at the gate between its blocks: a pause that comes inside its
+     * second pass holds it there through the export's own stop check, and it goes on once the
+     * gate opens.
+     */
+    @Test
+    fun aPauseInsideTheNoiseReductionHoldsItUntilItResumes() = runBlocking {
+        val voices = VoiceCleaner(context, cache, ModelStore(folder.newFolder("models")))
+        val asset = recorded("noisy")
+        val project = noiseReduced(asset)
+        val gated = cache.voiceGated(asset.id, null, NoiseReduction.percent(NOISE))
+        val key = VoiceCleaner.gateKey(asset)
+        val gate = PauseGate()
+        val closed = closeAtFirstProgress(voices.running, key, gate)
+        val export = export(project, gate, ExportRenderer(context, cache, voices = voices))
+
+        val closedAt = withTimeout(ENDS_WITHIN_MS) { closed.await() }
+        delay(HOLD_MS)
+        assertEquals(
+            "The noise reduction went on while the export was paused",
+            closedAt,
+            voices.running.value[key],
+        )
+        assertFalse("The noise reduction ended while the export was paused", gated.exists())
+
+        gate.open()
+        withTimeout(ENDS_WITHIN_MS) {
+            while (!gated.exists()) delay(10)
+        }
+        export.cancel()
+        withTimeout(ENDS_WITHIN_MS) { export.join() }
+    }
+
+    /**
+     * A cancel of an export paused inside the noise reduction, which nobody follows with an
+     * open, ends the export and leaves no noise-reduced sound, not even a part of one.
+     */
+    @Test
+    fun aCancelInsideTheNoiseReductionEndsTheExportWithoutAnOpen() = runBlocking {
+        val voices = VoiceCleaner(context, cache, ModelStore(folder.newFolder("models")))
+        val asset = recorded("noisy")
+        val project = noiseReduced(asset)
+        val gated = cache.voiceGated(asset.id, null, NoiseReduction.percent(NOISE))
+        val gate = PauseGate()
+        val closed = closeAtFirstProgress(voices.running, VoiceCleaner.gateKey(asset), gate)
+        val export = export(project, gate, ExportRenderer(context, cache, voices = voices))
+
+        withTimeout(ENDS_WITHIN_MS) { closed.await() }
+        delay(HOLD_MS)
+        export.cancel()
+        withTimeout(ENDS_WITHIN_MS) { export.join() }
+
+        assertFalse("The noise reduction ended while the export was paused", gated.exists())
+        assertFalse("The cancelled noise reduction left its part", File("$gated.part").exists())
+        assertTrue("Something opened the gate", gate.closed)
+    }
+
     /** The person masks wait at the gate before each clip. */
     @Test
     fun aPausedExportStartsNoMasksUntilItResumes() = runBlocking {
@@ -332,5 +439,14 @@ class ExportPreparationPauseTest {
 
         /** One wake of the gate is 200 ms; the rest is margin for a busy machine. */
         const val ENDS_WITHIN_MS = 3_000L
+
+        /** The noise reduction's strength. */
+        const val NOISE = 0.5f
+
+        /** Long enough for many blocks of the noise reduction in each of its two passes. */
+        const val RECORDED_SECONDS = 10
+
+        /** The rate of the cache's recordings, mono. */
+        const val RATE = 48_000
     }
 }
