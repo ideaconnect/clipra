@@ -14,6 +14,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import tech.idct.clipra.core.model.MediaKind
+import tech.idct.clipra.core.model.Recordings
 import tech.idct.clipra.core.model.SharedCopies
 import java.io.File
 
@@ -25,7 +26,8 @@ import java.io.File
 class VoiceRecorderTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context: Context = instrumentation.targetContext
-    private val recorder = VoiceRecorder(context)
+    private val recorder =
+        VoiceRecorder(context, Recordings(File(context.filesDir, Recordings.FOLDER)))
 
     @Before
     fun grantMicrophone() {

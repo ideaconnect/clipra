@@ -48,6 +48,7 @@ import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.Recordings
 import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.models.ModelStore
 import java.io.File
@@ -74,6 +75,7 @@ class EditorCacheClearedTest {
     private lateinit var originals: File
     private lateinit var projects: OpenProjects
     private lateinit var copies: SharedCopies
+    private lateinit var recordings: Recordings
 
     @Before
     fun setUp() {
@@ -98,7 +100,9 @@ class EditorCacheClearedTest {
         )
         val files = ProjectFiles(folder.newFolder("projects")).apply { write(project) }
         copies = SharedCopies(File(folder.root, "shared"))
-        val repository = ProjectRepository(files, NoIndex, { 0L }, Dispatchers.IO, copies)
+        recordings = Recordings(File(folder.root, Recordings.FOLDER))
+        val repository =
+            ProjectRepository(files, NoIndex, { 0L }, Dispatchers.IO, copies, recordings)
         projects = OpenProjects(repository, scope)
     }
 
@@ -202,7 +206,7 @@ class EditorCacheClearedTest {
             proxies = proxies,
             voices = voices,
             analyzer = SoundAnalyzer(cache, voices),
-            recorder = VoiceRecorder(context),
+            recorder = VoiceRecorder(context, recordings),
             cutouts = Cutouts(context, cache),
             stabilizer = Stabilizer(context, cache),
             reversedSounds = ReversedSounds(context, cache),

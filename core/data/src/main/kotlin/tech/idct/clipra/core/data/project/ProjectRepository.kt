@@ -13,6 +13,7 @@ import tech.idct.clipra.core.model.Format
 import tech.idct.clipra.core.model.Layout
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.ProjectJson
+import tech.idct.clipra.core.model.Recordings
 import tech.idct.clipra.core.model.Resolution
 import tech.idct.clipra.core.model.SharedCopies
 import java.io.File
@@ -50,6 +51,7 @@ class ProjectRepository @Inject constructor(
     private val clock: WallClock,
     @param:IoDispatcher private val io: CoroutineDispatcher,
     private val copies: SharedCopies,
+    private val recordings: Recordings,
 ) {
     /** Projects, last edited first. */
     fun observeRecent(): Flow<List<ProjectSummary>> =
@@ -137,6 +139,36 @@ class ProjectRepository @Inject constructor(
         // Compared as files: another project may write the same link another way.
         for (copy in copied - used.mapNotNull(copies::copyAt).toSet()) {
             if (copy.isFile) copy.delete()
+        }
+    }
+
+    /**
+     * Deletes Clipra's copies of shared media (#338) and the voiceovers recorded in it (#41)
+     * that no saved project links (#361), as after an Undo of the import or the recording.
+     * [OpenProjects] calls it once the last open project has closed: until then an undo history
+     * may bring a link back, and an import may be about to place one.
+     *
+     * A file is known by where it points, as in [delete]: only plain files directly inside each
+     * folder are looked at, never one in a folder below it or reached through a folder link, and
+     * never a copy still being written ([SharedCopies.PARTIAL]). When a project can't be read,
+     * its media may be among them: nothing is deleted.
+     */
+    suspend fun deleteUnlinkedFiles(): Unit = withContext(io) {
+        val links = runCatching {
+            files.ids().flatMap { id -> files.read(id)?.media.orEmpty() }.map { it.uri }
+        }.getOrNull() ?: return@withContext
+        deleteUnlinked(copies.folder, links, copies::copyAt)
+        deleteUnlinked(recordings.folder, links, recordings::recordingAt)
+    }
+
+    /** Deletes each file of [folder] that [owned] takes for its own and none of [links] names. */
+    private fun deleteUnlinked(folder: File, links: List<String>, owned: (String) -> File?) {
+        // Compared as files: a project may write the same link another way.
+        val used = links.mapNotNull(owned).toSet()
+        for (file in folder.listFiles().orEmpty()) {
+            if (!file.isFile || file.name.endsWith(SharedCopies.PARTIAL)) continue
+            val own = owned(file.toURI().toString()) ?: continue
+            if (own !in used) own.delete()
         }
     }
 

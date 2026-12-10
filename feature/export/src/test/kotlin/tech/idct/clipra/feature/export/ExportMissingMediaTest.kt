@@ -40,6 +40,7 @@ import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.Recordings
 import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.model.export.LeftOutClip
 import tech.idct.clipra.monetization.Entitlement
@@ -243,6 +244,7 @@ class ExportMissingMediaTest {
                 clock = { 0L },
                 io = Dispatchers.IO,
                 copies = SharedCopies(File(folder.root, "shared")),
+                recordings = Recordings(File(folder.root, Recordings.FOLDER)),
             ),
             proStore = proStore,
             settings = settings,
