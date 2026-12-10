@@ -19,6 +19,7 @@ import tech.idct.clipra.core.data.db.ClipraDatabase
 import tech.idct.clipra.core.data.db.ProjectIndexDao
 import tech.idct.clipra.core.data.project.ProjectFiles
 import tech.idct.clipra.core.data.project.WallClock
+import tech.idct.clipra.core.model.SharedCopies
 import java.io.File
 import javax.inject.Singleton
 
@@ -43,6 +44,15 @@ object DataModule {
     @Singleton
     fun projectFiles(@ApplicationContext context: Context): ProjectFiles =
         ProjectFiles(File(context.filesDir, "projects"))
+
+    /**
+     * Copies of shared media Clipra can't keep access to (#338): app storage, kept when the cache
+     * is cleared, as recordings are; deleted with the last project that uses them.
+     */
+    @Provides
+    @Singleton
+    fun sharedCopies(@ApplicationContext context: Context): SharedCopies =
+        SharedCopies(File(context.filesDir, SharedCopies.FOLDER))
 
     @Provides
     fun wallClock(): WallClock = WallClock(System::currentTimeMillis)

@@ -49,6 +49,8 @@ import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.SharedCopies
+import java.io.File
 
 /**
  * The search for people on the Cutout board (#240): opening the board starts it, switching to
@@ -164,7 +166,8 @@ class CutoutViewModelTest {
             layers = listOf(Layer("L1", clips = clips.toList())),
         )
         val files = ProjectFiles(folder.newFolder("projects")).apply { write(project) }
-        val repository = ProjectRepository(files, NoIndex, clock = { 0L }, io = Dispatchers.IO)
+        val copies = SharedCopies(File(folder.root, "shared"))
+        val repository = ProjectRepository(files, NoIndex, { 0L }, Dispatchers.IO, copies)
         return CutoutViewModel(
             context = context,
             projects = OpenProjects(repository, scope),

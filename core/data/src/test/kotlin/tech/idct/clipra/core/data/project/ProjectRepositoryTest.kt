@@ -35,8 +35,10 @@ import tech.idct.clipra.core.model.Layout
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
+import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.ProjectJson
 import tech.idct.clipra.core.model.Resolution
+import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.model.edit.AddClip
 import tech.idct.clipra.core.model.edit.EditRejected
 import tech.idct.clipra.core.model.edit.LayerTarget
@@ -53,6 +55,7 @@ class ProjectRepositoryTest {
     private lateinit var database: ClipraDatabase
     private lateinit var repository: ProjectRepository
     private lateinit var directory: File
+    private lateinit var copies: SharedCopies
     private var now = 1_000L
 
     @Before
@@ -62,11 +65,13 @@ class ProjectRepositoryTest {
             .allowMainThreadQueries()
             .build()
         directory = folder.newFolder("projects")
+        copies = SharedCopies(folder.newFolder(SharedCopies.FOLDER))
         repository = ProjectRepository(
             files = ProjectFiles(directory),
             index = database.projectIndexDao(),
             clock = { now },
             io = UnconfinedTestDispatcher(),
+            copies = copies,
         )
     }
 
@@ -213,6 +218,75 @@ class ProjectRepositoryTest {
         repository.delete(copy.id)
         assertFalse(voice.exists())
         // Media picked from the phone is never deleted.
+        assertTrue(picked.exists())
+    }
+
+    /**
+     * Clipra's copy of a shared item (#338) goes with the last project that uses it, however its
+     * link is written, and media picked from the phone stays.
+     */
+    @Test
+    fun sharedCopiesGoWithTheLastProjectUsingThem() = runTest {
+        val copy = File(copies.folder, "abc.mp4").apply { writeText("copy") }
+        val picked = folder.newFile("picked.mp4").apply { writeText("picked") }
+        val project = repository.create("Shared", Format())
+        repository.save(
+            project.copy(
+                media = listOf(
+                    MediaAsset("abc", "file://${copy.absolutePath}", MediaKind.Video),
+                    MediaAsset("p", picked.toURI().toString(), MediaKind.Video),
+                ),
+            ),
+        )
+        val duplicate = repository.duplicate(project.id, "Shared copy")!!
+        // A third project links the same copy, written as File.toURI writes it.
+        val other = repository.create("Same copy", Format())
+        repository.save(
+            other.copy(media = listOf(MediaAsset("abc", copy.toURI().toString(), MediaKind.Video))),
+        )
+
+        repository.delete(project.id)
+        assertTrue(copy.exists())
+        repository.delete(duplicate.id)
+        assertTrue(copy.exists())
+
+        repository.delete(other.id)
+        assertFalse(copy.exists())
+        assertTrue(picked.exists())
+    }
+
+    /**
+     * Only a file directly inside the copies' folder is a copy: a project, here one imported from
+     * a file, whose links point anywhere else (another project's document, a path that climbs out
+     * of the folder, a folder inside it, a picked file) deletes none of them.
+     */
+    @Test
+    fun aLinkOutsideTheCopiesFolderIsNeverDeleted() = runTest {
+        val target = repository.create("Target", Format())
+        val document = File(directory, "${target.id}/project.json")
+        val deeper = File(copies.folder, "deeper/abc.mp4").apply {
+            parentFile!!.mkdirs()
+            writeText("deeper")
+        }
+        val picked = folder.newFile("picked.mp4").apply { writeText("picked") }
+        val links = listOf(
+            "file://${document.absolutePath}",
+            "file://${copies.folder.absolutePath}/../projects/${target.id}/project.json",
+            "file://${deeper.absolutePath}",
+            picked.toURI().toString(),
+        )
+        val project = Project(
+            id = "links",
+            name = "Links",
+            media = links.mapIndexed { i, link -> MediaAsset("m$i", link, MediaKind.Video) },
+        )
+        val imported = repository.import(ProjectJson().encode(project))
+
+        repository.delete(imported.id)
+
+        assertTrue(document.exists())
+        assertEquals(target, repository.load(target.id))
+        assertTrue(deeper.exists())
         assertTrue(picked.exists())
     }
 

@@ -29,6 +29,7 @@ import tech.idct.clipra.core.data.project.ProjectFiles
 import tech.idct.clipra.core.data.project.ProjectRepository
 import tech.idct.clipra.core.engine.media.Cutouts
 import tech.idct.clipra.core.engine.media.DecodedSounds
+import tech.idct.clipra.core.engine.media.LastingAccess
 import tech.idct.clipra.core.engine.media.MediaCache
 import tech.idct.clipra.core.engine.media.MediaImporter
 import tech.idct.clipra.core.engine.media.Proxies
@@ -47,8 +48,10 @@ import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.model.Word
 import tech.idct.clipra.core.models.ModelStore
+import java.io.File
 
 /**
  * Cut left and Cut right from the quick actions (#293): the part of the selected clip before or
@@ -201,13 +204,14 @@ class EditorCutTest {
     private fun editor(): EditorViewModel {
         val files = ProjectFiles(folder.newFolder("projects"))
         files.write(project)
-        val repository = ProjectRepository(files, NoIndex, clock = { 0L }, io = Dispatchers.IO)
+        val copies = SharedCopies(File(folder.root, "shared"))
+        val repository = ProjectRepository(files, NoIndex, { 0L }, Dispatchers.IO, copies)
         val voices = VoiceCleaner(context, cache, ModelStore(folder.newFolder("models")))
         val proxies = Proxies(context, cache)
         return EditorViewModel(
             context = context,
             projects = OpenProjects(repository, scope),
-            importer = MediaImporter(context, cache, proxies),
+            importer = MediaImporter(context, cache, proxies, copies, LastingAccess.of(context)),
             mediaCache = cache,
             proxies = proxies,
             voices = voices,
