@@ -16,4 +16,8 @@ object MediaModule {
     @Singleton
     fun mediaCache(@ApplicationContext context: Context): MediaCache =
         MediaCache(File(context.cacheDir, "media"))
+
+    @Provides
+    fun lastingAccess(@ApplicationContext context: Context): LastingAccess =
+        LastingAccess.of(context)
 }

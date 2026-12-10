@@ -86,6 +86,9 @@ android {
     buildFeatures {
         buildConfig = true
     }
+
+    // Robolectric reads the merged manifest (#338).
+    testOptions.unitTests.isIncludeAndroidResources = true
 }
 
 dependencies {
@@ -110,6 +113,10 @@ dependencies {
     implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.hilt.work)
     ksp(libs.androidx.hilt.compiler)
+
+    // Reading a share (#338) and the share sheet's match against the manifest.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.ext.junit)
 
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)

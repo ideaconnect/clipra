@@ -31,6 +31,7 @@ import tech.idct.clipra.core.data.project.ProjectFiles
 import tech.idct.clipra.core.data.project.ProjectRepository
 import tech.idct.clipra.core.engine.media.Cutouts
 import tech.idct.clipra.core.engine.media.DecodedSounds
+import tech.idct.clipra.core.engine.media.LastingAccess
 import tech.idct.clipra.core.engine.media.MediaCache
 import tech.idct.clipra.core.engine.media.MediaImporter
 import tech.idct.clipra.core.engine.media.Proxies
@@ -47,6 +48,7 @@ import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.models.ModelStore
 import java.io.File
 
@@ -71,6 +73,7 @@ class EditorCacheClearedTest {
     private lateinit var cache: MediaCache
     private lateinit var originals: File
     private lateinit var projects: OpenProjects
+    private lateinit var copies: SharedCopies
 
     @Before
     fun setUp() {
@@ -94,7 +97,8 @@ class EditorCacheClearedTest {
             ),
         )
         val files = ProjectFiles(folder.newFolder("projects")).apply { write(project) }
-        val repository = ProjectRepository(files, NoIndex, clock = { 0L }, io = Dispatchers.IO)
+        copies = SharedCopies(File(folder.root, "shared"))
+        val repository = ProjectRepository(files, NoIndex, { 0L }, Dispatchers.IO, copies)
         projects = OpenProjects(repository, scope)
     }
 
@@ -193,7 +197,7 @@ class EditorCacheClearedTest {
         return EditorViewModel(
             context = context,
             projects = projects,
-            importer = MediaImporter(context, cache, proxies),
+            importer = MediaImporter(context, cache, proxies, copies, LastingAccess.of(context)),
             mediaCache = cache,
             proxies = proxies,
             voices = voices,

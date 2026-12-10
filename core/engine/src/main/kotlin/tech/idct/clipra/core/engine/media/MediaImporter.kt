@@ -2,9 +2,8 @@ package tech.idct.clipra.core.engine.media
 
 import android.content.ContentResolver
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
-import android.util.Log
+import android.webkit.MimeTypeMap
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -23,38 +22,49 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
+import tech.idct.clipra.core.model.SharedCopies
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Imports picked media: keeps read access to it (the photo picker and the system file picker
- * need no storage permission), inspects it, makes a thumbnail and queues the proxy, and starts
- * the waveform of anything with sound, so the timeline has it by the time it is shown. The clip
- * is editable at once; preview reads the original until the proxy is ready.
+ * Imports picked and shared media: keeps read access to it (the photo picker and the system file
+ * picker need no storage permission), inspects it, makes a thumbnail and queues the proxy, and
+ * starts the waveform of anything with sound, so the timeline has it by the time it is shown. The
+ * clip is editable at once; preview reads the original until the proxy is ready.
+ *
+ * Media whose provider offers no lasting access (every share measured, #338) is copied into
+ * [copies] first and linked there, so it is still there once the grant ends.
  */
 @Singleton
 class MediaImporter @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val cache: MediaCache,
     private val proxies: Proxies,
+    private val copies: SharedCopies,
+    private val access: LastingAccess,
 ) {
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     suspend fun import(uri: Uri): MediaAsset = withContext(Dispatchers.IO) {
-        if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
-            } catch (e: SecurityException) {
-                // Not every provider offers lasting access: the media then lasts only as long as
-                // the grant and is missing once it ends (#226), so the log says so.
-                Log.w(TAG, "No lasting access to $uri: it is missing once its grant ends", e)
-            }
-        }
-        prepare(MediaInspector.inspect(context, uri))
+        val lasting = uri.scheme != ContentResolver.SCHEME_CONTENT || access.take(uri)
+        prepare(if (lasting) MediaInspector.inspect(context, uri) else copied(uri))
+    }
+
+    /**
+     * Imports an item another app shared (#338). A share is another app's input, so only its
+     * `content:` links to other apps' providers are read: a `file:` link, or a link to one of
+     * Clipra's own providers, could point into Clipra's own storage. Such a link is refused
+     * unopened, as an item that can't be read ([IllegalArgumentException]).
+     */
+    suspend fun importShared(uri: Uri): MediaAsset {
+        require(isOtherAppsContent(uri)) { "A share may only bring other apps' content links" }
+        return import(uri)
     }
 
     /** Imports a voiceover recorded into app storage (#41), named [displayName]. */
@@ -83,6 +93,67 @@ class MediaImporter @Inject constructor(
         media.forEach(proxies::request)
     }
 
+    private fun isOtherAppsContent(uri: Uri): Boolean {
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return false
+        // An authority may name a user first ("10@media"); the provider is what follows.
+        val authority = uri.authority?.substringAfterLast('@') ?: return false
+        val own = context.packageName
+        return authority.isNotEmpty() && authority != own && !authority.startsWith("$own.")
+    }
+
+    /**
+     * The media of [uri], which Clipra can read now but not keep, copied into [copies] (#338):
+     * described as the item describes itself (its name, its date taken and its fingerprint,
+     * which the copy shares), and linked to the copy. Content copied before is not copied again.
+     */
+    private fun copied(uri: Uri): MediaAsset {
+        val asset = MediaInspector.inspect(context, uri)
+        val extension = MimeTypeMap.getSingleton()
+            .getExtensionFromMimeType(context.contentResolver.getType(uri))
+            ?: asset.displayName.substringAfterLast('.', "").ifEmpty { null }
+        val copy = copies.file(asset.id, extension)
+        if (!copy.isFile || copy.length() != asset.sizeBytes) write(uri, copy, asset.id)
+        return asset.copy(uri = Uri.fromFile(copy).toString())
+    }
+
+    /**
+     * Writes [uri]'s content to [target]: into a partial file beside it first, then renamed into
+     * place once it is whole and has the [fingerprint] it was imported with. Written in app
+     * storage, not the cache: a file made in the cache keeps the cache's group, and the system
+     * would count the copy as cache. A copy that fails, as on a full phone, leaves no file and
+     * throws; a partial file a killed app left is removed by a later copy once it is stale.
+     */
+    private fun write(uri: Uri, target: File, fingerprint: String) {
+        val folder = target.parentFile!!
+        folder.mkdirs()
+        val stale = System.currentTimeMillis() - STALE_PARTIAL_MS
+        folder.listFiles { file -> file.name.endsWith(PARTIAL) && file.lastModified() < stale }
+            ?.forEach { it.delete() }
+        val partial = File.createTempFile(".copy", PARTIAL, folder)
+        try {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: throw IOException("The shared item can't be opened")
+            input.use {
+                FileOutputStream(partial).use { out ->
+                    input.copyTo(out)
+                    out.fd.sync()
+                }
+            }
+            val copied = FileInputStream(partial).channel.use {
+                MediaInspector.fingerprint(it, it.size())
+            }
+            if (copied != fingerprint) throw IOException("The shared item changed while copied")
+            Files.move(
+                partial.toPath(),
+                target.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        } finally {
+            partial.delete()
+        }
+    }
+
     private fun prepare(asset: MediaAsset): MediaAsset {
         Thumbnails.thumbnail(context, asset, cache)
         proxies.request(asset)
@@ -96,7 +167,11 @@ class MediaImporter @Inject constructor(
     }
 
     private companion object {
-        const val TAG = "MediaImporter"
+        /** The ending of a copy being written. */
+        const val PARTIAL = ".part"
+
+        /** No copy takes a day: a partial file that old was left by a killed app. */
+        const val STALE_PARTIAL_MS = 24 * 60 * 60 * 1000L
     }
 }
 

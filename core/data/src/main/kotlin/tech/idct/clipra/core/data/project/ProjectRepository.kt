@@ -14,6 +14,7 @@ import tech.idct.clipra.core.model.Layout
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.ProjectJson
 import tech.idct.clipra.core.model.Resolution
+import tech.idct.clipra.core.model.SharedCopies
 import java.io.File
 import java.net.URI
 import java.util.UUID
@@ -48,6 +49,7 @@ class ProjectRepository @Inject constructor(
     private val index: ProjectIndexDao,
     private val clock: WallClock,
     @param:IoDispatcher private val io: CoroutineDispatcher,
+    private val copies: SharedCopies,
 ) {
     /** Projects, last edited first. */
     fun observeRecent(): Flow<List<ProjectSummary>> =
@@ -113,22 +115,28 @@ class ProjectRepository @Inject constructor(
     }
 
     /**
-     * Deletes the project, and the voiceovers recorded for it (#41) that no other project (a
-     * duplicate) uses. When another project can't be read, its recordings may be in it: they stay.
+     * Deletes the project, the voiceovers recorded for it (#41) and Clipra's copies of media
+     * shared to it (#338) that no other project (a duplicate) uses. A copy is known by where its
+     * link points ([SharedCopies.copyAt]), so a link anywhere else is never deleted, whatever a
+     * project file says. When another project can't be read, its media may be among them: they
+     * stay.
      */
     suspend fun delete(id: String): Unit = withContext(io) {
-        val recorded = runCatching { files.read(id) }.getOrNull()?.media.orEmpty()
-            .filter { it.recorded }
-            .map { it.uri }
-            .toSet()
+        val media = runCatching { files.read(id) }.getOrNull()?.media.orEmpty()
+        val recorded = media.filter { it.recorded }.map { it.uri }.toSet()
+        val copied = media.mapNotNull { copies.copyAt(it.uri) }.toSet()
         files.delete(id)
         index.delete(id)
-        if (recorded.isEmpty()) return@withContext
+        if (recorded.isEmpty() && copied.isEmpty()) return@withContext
         val used = runCatching {
             files.ids().flatMap { other -> files.read(other)?.media.orEmpty() }.map { it.uri }
         }.getOrNull() ?: return@withContext
         for (uri in recorded - used.toSet()) {
             runCatching { File(URI(uri)).delete() }
+        }
+        // Compared as files: another project may write the same link another way.
+        for (copy in copied - used.mapNotNull(copies::copyAt).toSet()) {
+            if (copy.isFile) copy.delete()
         }
     }
 

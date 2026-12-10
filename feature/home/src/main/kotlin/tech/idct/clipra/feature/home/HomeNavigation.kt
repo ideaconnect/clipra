@@ -1,5 +1,6 @@
 package tech.idct.clipra.feature.home
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -41,13 +42,15 @@ data object MainRoute
 
 /**
  * New project, optionally with a layout preselected ("Mosaic layout" on Home), starting with a
- * text card ("Text card" on Home), or going on to Auto captions ("Auto captions" on Home, #231).
+ * text card ("Text card" on Home), going on to Auto captions ("Auto captions" on Home, #231), or
+ * with the links another app [shared] to Clipra (#338), which the new project opens with.
  */
 @Serializable
 data class NewProjectRoute(
     val layout: String? = null,
     val textCard: Boolean = false,
     val captions: Boolean = false,
+    val shared: List<String> = emptyList(),
 )
 
 /**
@@ -78,13 +81,19 @@ class NewProjectActions(
      * captions follows once a clip with sound is in.
      */
     val onCreatedToCaptions: (projectId: String) -> Unit = { onCreated(it, null) },
+    /** A share from another app (#338): the new project opens with the [shared] links. */
+    val onCreatedWithShared: (projectId: String, shared: List<String>) -> Unit =
+        { id, _ -> onCreated(id, null) },
+    /** Back from a share's New project (#338): the share is not taken. */
+    val onLeaveShare: () -> Unit = onBack,
 )
 
 /** Registers this module's destinations: Home and New project. */
 fun NavGraphBuilder.homeScreens(actions: HomeActions, newProject: NewProjectActions) {
     composable<MainRoute> { HomeRoute(actions, newProject) }
     composable<NewProjectRoute> { entry ->
-        NewProjectRoute(newProject, captions = entry.toRoute<NewProjectRoute>().captions)
+        val route = entry.toRoute<NewProjectRoute>()
+        NewProjectRoute(newProject, captions = route.captions, shared = route.shared)
     }
 }
 
@@ -92,21 +101,25 @@ fun NavGraphBuilder.homeScreens(actions: HomeActions, newProject: NewProjectActi
 private fun NewProjectRoute(
     actions: NewProjectActions,
     captions: Boolean,
+    shared: List<String>,
     viewModel: NewProjectViewModel = hiltViewModel(),
 ) {
     val format by viewModel.format.collectAsStateWithLifecycle()
     val name = stringResource(R.string.home_new_default_name)
     val title = stringResource(R.string.home_new_card_title)
-    val onCreated: (String, String?) -> Unit = if (captions) {
-        { id, _ -> actions.onCreatedToCaptions(id) }
-    } else {
-        actions.onCreated
+    val onCreated: (String, String?) -> Unit = when {
+        shared.isNotEmpty() -> { id, _ -> actions.onCreatedWithShared(id, shared) }
+        captions -> { id, _ -> actions.onCreatedToCaptions(id) }
+        else -> actions.onCreated
     }
+    // Back from a share, the system's or the screen's, leaves it untaken (#338).
+    val onBack = if (shared.isEmpty()) actions.onBack else actions.onLeaveShare
+    BackHandler(enabled = shared.isNotEmpty(), onBack = actions.onLeaveShare)
     NewProjectScreen(
         format = format,
         onFormatChange = viewModel::change,
         onCreate = { viewModel.create(name, title, onCreated) },
-        onBack = actions.onBack,
+        onBack = onBack,
         fourKSupported = viewModel.fourKSupported,
     )
 }

@@ -40,6 +40,7 @@ import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.model.export.LeftOutClip
 import tech.idct.clipra.monetization.Entitlement
 import tech.idct.clipra.monetization.ads.AdConsent
@@ -236,7 +237,13 @@ class ExportMissingMediaTest {
         return ExportViewModel(
             context = context,
             cache = MediaCache(folder.newFolder()),
-            projects = ProjectRepository(files, NoIndex, clock = { 0L }, io = Dispatchers.IO),
+            projects = ProjectRepository(
+                files,
+                NoIndex,
+                clock = { 0L },
+                io = Dispatchers.IO,
+                copies = SharedCopies(File(folder.root, "shared")),
+            ),
             proStore = proStore,
             settings = settings,
             exportAds = exportAds,

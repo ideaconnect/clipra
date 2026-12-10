@@ -14,6 +14,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import tech.idct.clipra.core.model.MediaKind
+import tech.idct.clipra.core.model.SharedCopies
 import java.io.File
 
 /**
@@ -50,8 +51,14 @@ class VoiceRecorderTest {
         val cache = MediaCache(
             File(context.cacheDir, "recorder-test/cache").apply { deleteRecursively() },
         )
-        val asset = MediaImporter(context, cache, Proxies(context, cache))
-            .importRecording(file, "voiceover.m4a")
+        val copies = SharedCopies(File(context.cacheDir, "recorder-test/shared"))
+        val asset = MediaImporter(
+            context,
+            cache,
+            Proxies(context, cache),
+            copies,
+            LastingAccess.of(context),
+        ).importRecording(file, "voiceover.m4a")
         assertEquals(MediaKind.Audio, asset.kind)
         assertTrue(asset.recorded)
         assertEquals("voiceover.m4a", asset.displayName)

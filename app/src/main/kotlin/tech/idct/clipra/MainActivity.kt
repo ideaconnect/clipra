@@ -25,12 +25,19 @@ import tech.idct.clipra.core.designsystem.adaptive.ProvideWindowLayout
 import tech.idct.clipra.feature.export.ExportService
 import tech.idct.clipra.monetization.ads.AdConsent
 import tech.idct.clipra.navigation.ClipraNavHost
+import tech.idct.clipra.navigation.Share
 import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     /** Counts taps on the export notification, so each one opens the export screens. */
     private val openExport = mutableIntStateOf(0)
+
+    /**
+     * The last share from another app (#338). This activity received it, so its grant to read
+     * the items lasts as long as the activity: the editor takes them in before it ends.
+     */
+    private val share = mutableStateOf<Share?>(null)
 
     @Inject
     lateinit var adConsent: AdConsent
@@ -64,6 +71,11 @@ class MainActivity : ComponentActivity() {
                                 lifecycleScope.launch { adConsent.gather(this@MainActivity) }
                             },
                             onboarded = start,
+                            share = share.value,
+                            // The share sheet starts Clipra in a task of its own for each
+                            // share: leaving it ends that task and goes back to the app that
+                            // shared.
+                            onLeaveShare = { finish() },
                         )
                     }
                 }
@@ -80,5 +92,7 @@ class MainActivity : ComponentActivity() {
         if (intent.getStringExtra(ExportService.EXTRA_OPEN) == ExportService.OPEN_EXPORT) {
             openExport.intValue += 1
         }
+        val links = SharedItems.links(intent)
+        if (links.isNotEmpty()) share.value = Share(links, serial = (share.value?.serial ?: 0) + 1)
     }
 }
