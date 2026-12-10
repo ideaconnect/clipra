@@ -140,12 +140,18 @@ class EditorCopyPasteTest {
         assertEquals(opened, editor.state.value.project)
         editor.select(null)
         editor.seek(22 * sec)
+        // A pending Linked pick ends with the paste.
+        editor.select("tram")
+        editor.toggleLinked()
+        assertEquals("tram", editor.state.value.linkingFrom)
+        editor.dismissMessage()
 
         editor.pasteClip()
 
         val state = editor.awaitState { it.project != opened }
         val pastedId = state.selectedClipId!!
         assertNotEquals("talk", pastedId)
+        assertNull(state.linkingFrom)
         val pasted = state.project!!.findClip(pastedId)!!
         assertEquals("L1", pasted.first.id)
         assertEquals(22 * sec, pasted.second.startUs)
@@ -230,9 +236,37 @@ class EditorCopyPasteTest {
         assertNull(logo.message)
     }
 
-    private fun editor(): EditorViewModel {
+    /**
+     * A paste that would put a partner before 0 s says so and changes nothing: the project and
+     * the selection stay as they were, and the copy is kept.
+     */
+    @Test
+    fun aPasteBeforeZeroSaysSoAndChangesNothing() {
+        // c1 starts a second before talk.
+        val early = project.copy(
+            layers = project.layers.map { layer ->
+                if (layer.id != "L2") return@map layer
+                layer.copy(clips = listOf(caption("c1", 9 * sec), caption("c2", 13 * sec)))
+            },
+        )
+        val editor = editor(early)
+        val opened = editor.awaitState { true }.project!!
+        editor.select("talk")
+        editor.copyClip()
+        editor.seek(sec / 2)
+
+        editor.pasteClip()
+
+        val refused = editor.awaitState { it.message != null }
+        assertEquals(EditorMessage.CantSplitHere, refused.message)
+        assertEquals(opened, refused.project)
+        assertEquals("talk", refused.selectedClipId)
+        assertTrue(refused.canPaste)
+    }
+
+    private fun editor(opening: Project = project): EditorViewModel {
         val files = ProjectFiles(folder.newFolder("projects"))
-        files.write(project)
+        files.write(opening)
         val repository = ProjectRepository(files, NoIndex, clock = { 0L }, io = Dispatchers.IO)
         val voices = VoiceCleaner(context, cache, ModelStore(folder.newFolder("models")))
         val proxies = Proxies(context, cache)

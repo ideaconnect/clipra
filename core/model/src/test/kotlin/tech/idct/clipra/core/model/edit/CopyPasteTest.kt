@@ -365,4 +365,56 @@ class CopyPasteTest {
         assertEquals(setOf("sound''", "cap1''", "cap2''"), twice.linkedPartners("street''"))
         assertEquals(setOf("sound'", "cap1'", "cap2'"), twice.linkedPartners("street'"))
     }
+
+    /**
+     * Copy, then Undo of the import that brought the clip's media: Paste brings that media back
+     * with the clip, as it was copied, and one Undo takes both back.
+     */
+    @Test
+    fun aPasteBringsBackMediaThatLeftTheProject() {
+        val drone = MediaAsset("n", "content://n", MediaKind.Video, durationUs = 5 * sec)
+        val history = EditHistory(titled)
+        // As the editor imports: the media and its clip, one undo step.
+        val imported = history.apply(
+            EditCommand { project ->
+                AddClip(
+                    Clip("drone", ClipType.Video, 4 * sec, 5 * sec, MediaRef("n", 0, 5 * sec)),
+                    LayerTarget.Existing("L1"),
+                ).apply(project.withAsset(drone))
+            },
+        )
+        val copied = CopiedClips.of(imported, "drone")
+        assertEquals(listOf(drone), copied.media)
+        assertEquals(titled, history.undo())
+
+        val pasted = history.apply(PasteClips(copied, 12 * sec, ids("drone'")))
+        assertEquals("n", pasted.clip("drone'").source?.mediaId)
+        assertEquals(drone, pasted.asset("n"))
+        assertEquals(titled.media + drone, pasted.media)
+        assertEquals(titled, history.undo())
+    }
+
+    /**
+     * Copy, then a relink of the clip's media to the same content at a new link: Paste keeps
+     * the project's new link, not the copy's old one.
+     */
+    @Test
+    fun aPasteKeepsTheLinkOfMediaTheProjectStillHas() {
+        val copied = CopiedClips.of(titled, "base")
+        val moved = MediaAsset("b", "content://moved/b", MediaKind.Video, durationUs = 10 * sec)
+        val relinked = RelinkMedia("b", moved).apply(titled)
+
+        val pasted = PasteClips(copied, 12 * sec, ids("base'")).apply(relinked)
+        assertEquals("b", pasted.clip("base'").source?.mediaId)
+        assertEquals("content://moved/b", pasted.asset("b")?.uri)
+        assertEquals(relinked.media, pasted.media)
+    }
+
+    /** A paste of clips whose media the project has adds no media. */
+    @Test
+    fun anOrdinaryPasteLeavesTheMediaAsTheyWere() {
+        val pasted =
+            PasteClips(CopiedClips.of(detached, "street"), 12 * sec, streetIds()).apply(detached)
+        assertEquals(detached.media, pasted.media)
+    }
 }

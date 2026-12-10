@@ -1,6 +1,7 @@
 package tech.idct.clipra.core.model.edit
 
 import tech.idct.clipra.core.model.Clip
+import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.Transcript
 
@@ -10,28 +11,33 @@ import tech.idct.clipra.core.model.Transcript
 /**
  * What Copy and Cut keep for Paste (#340): the clip [clipId] and the clips Delete takes along
  * with it, each with the id of the layer it was on, bottom layer first ([clips]); the link
- * groups among them ([links]); and their [transcripts]. It is a snapshot: later edits of the
- * project don't change it, and it can be pasted again and again.
+ * groups among them ([links]); their [transcripts]; and the [media] they play. It is a
+ * snapshot: later edits of the project don't change it, and it can be pasted again and again.
  */
 data class CopiedClips(
     val clipId: String,
     val clips: List<Pair<String, Clip>>,
     val links: List<List<String>>,
     val transcripts: List<Transcript>,
+    val media: List<MediaAsset>,
 ) {
     companion object {
         /** [clipId] and the clips that go with it, as [project] has them now. */
         fun of(project: Project, clipId: String): CopiedClips {
             val (_, clip) = project.clipWithLayer(clipId)
             val ids = project.takenAlong(clip) + clipId
+            val clips = project.layers.flatMap { layer ->
+                layer.clips.filter { it.id in ids }.map { layer.id to it }
+            }
+            // A still's frozenFrom names the same media as its source.
+            val played = clips.mapNotNull { (_, copied) -> copied.source?.mediaId }.toSet()
             return CopiedClips(
                 clipId = clipId,
-                clips = project.layers.flatMap { layer ->
-                    layer.clips.filter { it.id in ids }.map { layer.id to it }
-                },
+                clips = clips,
                 links = project.links.map { group -> group.clipIds.filter { it in ids } }
                     .filter { it.size > 1 },
                 transcripts = project.transcripts.filter { it.clipId in ids },
+                media = project.media.filter { it.id in played },
             )
         }
     }
@@ -45,7 +51,9 @@ data class CopiedClips(
  * was. A copy whose layer is gone goes on a new layer on top, which the other copies from that
  * layer share. A copy that would start before 0 refuses the paste (as Move refuses it for a
  * partner). Every copy gets a new id, the copied clip's copy the first one [newId] returns; the
- * link groups are made again among the copies, and the transcripts are copied to them.
+ * link groups are made again among the copies, and the transcripts are copied to them. Media a
+ * copy plays that has left the project since the copy (an undone import, a relink to other
+ * content) comes back as it was copied; media the project still has keeps its own link and name.
  */
 class PasteClips(
     private val copied: CopiedClips,
@@ -84,6 +92,11 @@ class PasteClips(
         }
         for (group in copied.links) edited = edited.addLink(newId(), group.map(ids::getValue))
         val transcripts = copied.transcripts.map { it.copy(clipId = ids.getValue(it.clipId)) }
-        return edited.copy(transcripts = edited.transcripts + transcripts)
+        // Not withAsset: for media the project has, that would put the copy's link back.
+        val gone = copied.media.filter { edited.asset(it.id) == null }
+        return edited.copy(
+            media = edited.media + gone,
+            transcripts = edited.transcripts + transcripts,
+        )
     }
 }
