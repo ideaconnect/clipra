@@ -8,14 +8,14 @@ import kotlin.math.abs
  * start or end) or a beat when it comes within a threshold of one.
  */
 object Snapping {
-    /** Where edges can snap to, leaving out the dragged clip and its linked partners. */
+    /** Where edges can snap to, leaving out the dragged clip and everything linked to it. */
     fun targets(
         project: Project,
         playheadUs: Long,
         excludeClipId: String? = null,
         beatsUs: List<Long> = emptyList(),
     ): List<Long> {
-        val excluded = excludeClipId?.let { project.linkedPartners(it) + it }.orEmpty()
+        val excluded = excludeClipId?.let { project.linkedChain(it) + it }.orEmpty()
         val cuts = project.layers.flatMap { layer ->
             layer.clips.filter { it.id !in excluded }.flatMap { listOf(it.startUs, it.endUs) }
         }

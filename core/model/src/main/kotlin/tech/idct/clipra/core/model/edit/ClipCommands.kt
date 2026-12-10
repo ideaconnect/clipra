@@ -72,8 +72,8 @@ internal fun Clip.played(fromUs: Long, toUs: Long): Clip {
  * moves and goes with the right part (#293). The right parts get new ids (the clip's right part
  * the first one [newId] returns) and a link group of their own. A caption part left without
  * words goes. [splitTogether] does the cutting; a plain split passes it the clip and its own
- * partners that can be split, so it still cuts only those. [FreezeFrame] passes a wider list, so
- * a caption reached only through a detached sound is cut too (#331).
+ * partners that can be split, so it still cuts only those. [FreezeFrame] and [CutClip] pass a
+ * wider list, so a caption reached only through a detached sound is cut too (#331).
  */
 class SplitClip(
     private val clipId: String,
@@ -164,9 +164,10 @@ class SplitClip(
 }
 
 /**
- * Deletes a clip and its linked partners. With [ripple] (on by default in the editor), the clips
- * after it on its layer close the gap, and their linked partners move with them. A caption goes
- * alone and never ripples: its source and the other captions stay on their words (#179).
+ * Deletes a clip and everything linked to it, as far as the links reach (#352). With [ripple]
+ * (on by default in the editor), the clips after it on its layer close the gap, and everything
+ * linked to them moves with them. A caption goes alone and never ripples: its source and the
+ * other captions stay on their words (#179).
  */
 data class DeleteClip(val clipId: String, val ripple: Boolean = true) : EditCommand {
     override fun apply(project: Project): Project {
@@ -178,18 +179,19 @@ data class DeleteClip(val clipId: String, val ripple: Boolean = true) : EditComm
         val later = removed.layer(layer.id).clips.filter {
             it.startUs >= clip.endUs
         }.map { it.id }.toSet()
-        val withPartners = later + later.flatMap { removed.linkedPartners(it) }
+        val withPartners = later + later.flatMap { removed.linkedChain(it) }
         return removed.shiftClips(withPartners, -clip.durationUs)
     }
 }
 
 /**
  * Cut left ([Edge.Start]) and Cut right ([Edge.End]) (#293): removes the part of a clip before or
- * after [atUs], with the matching parts of its linked partners, as one undo step. It is
- * [SplitClip] there, then [DeleteClip] of that part, with [ripple] as Delete has it: Cut left
- * moves what is left of the clip, and the rest of its layer, earlier by the length removed. The
- * part kept after Cut left gets the first id [newId] returns; after Cut right it keeps the clip's
- * id.
+ * after [atUs], with the matching parts of everything linked to it, as far as the links reach
+ * (#352), as one undo step. It splits that whole chain as [FreezeFrame] does
+ * ([SplitClip.splitTogether] with [Project.splittableWith]), then [DeleteClip]s the cut-off part,
+ * with [ripple] as Delete has it: Cut left moves what is left of the clip, and the rest of its
+ * layer, earlier by the length removed. The part kept after Cut left gets the first id [newId]
+ * returns; after Cut right it keeps the clip's id.
  */
 class CutClip(
     private val clipId: String,
@@ -199,10 +201,13 @@ class CutClip(
     private val newId: () -> String = ::randomId,
 ) : EditCommand {
     override fun apply(project: Project): Project {
+        val (layer, clip) = project.clipWithLayer(clipId)
+        layer.requireUnlocked()
+        if (!clip.canSplitAt(atUs)) throw EditRejected(EditRejected.Reason.OutOfRange)
         var rightId: String? = null
         val split = SplitClip(clipId, atUs) {
             newId().also { if (rightId == null) rightId = it }
-        }.apply(project)
+        }.splitTogether(project, project.splittableWith(clip, atUs))
         val gone = if (edge == Edge.Start) clipId else rightId!!
         // A caption part without words is gone already.
         if (split.findClip(gone) == null) return split
@@ -323,7 +328,7 @@ class FreezeFrame(
         val waiting = edited.layers.filter { it.id in layerIds }
             .flatMap { l -> l.clips.filter { it.startUs >= atUs }.map { it.id } }
             .toSet()
-        val moving = waiting + waiting.flatMap { edited.linkedPartners(it) }
+        val moving = waiting + waiting.flatMap { edited.linkedChain(it) }
         edited = edited.shiftClips(moving, durationUs)
         // The still holds the clip as it looks at the cut. It keeps a loop, as both parts do, and
         // the steadied look: it is stabilized over what the left part plays (#318), or over the
@@ -571,7 +576,7 @@ data class SetSpeed(val clipId: String, val speed: Speed) : EditCommand {
         val captions = partners
             .filter { !apart && it.type == ClipType.Caption && it.overlaps(clip) }
             .map { it.retimed(clip, changed.first()) }
-        val withPartners = later + later.flatMap { project.linkedPartners(it) } - ids -
+        val withPartners = later + later.flatMap { project.linkedChain(it) } - ids -
             captions.map { it.id }.toSet()
         // Make room first when the clip gets longer; close up after when it gets shorter.
         return if (delta > 0) {

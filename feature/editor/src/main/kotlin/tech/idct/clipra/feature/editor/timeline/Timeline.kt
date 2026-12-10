@@ -77,7 +77,7 @@ import tech.idct.clipra.core.model.cuts
 import tech.idct.clipra.core.model.edit.Edge
 import tech.idct.clipra.core.model.edit.LayerTarget
 import tech.idct.clipra.core.model.edit.Snapping
-import tech.idct.clipra.core.model.edit.linkedPartners
+import tech.idct.clipra.core.model.edit.linkedChain
 import tech.idct.clipra.core.model.edit.randomId
 import tech.idct.clipra.core.model.keyframeTimes
 import tech.idct.clipra.core.model.transitionOn
@@ -219,7 +219,7 @@ fun Timeline(
                         .fillMaxWidth()
                         .verticalScroll(vertical),
                 ) {
-                    val partners = selectedClipId?.let { project.linkedPartners(it) }.orEmpty()
+                    val partners = selectedClipId?.let { project.linkedChain(it) }.orEmpty()
                     lanes.forEach { (index, layer) ->
                         val laneHeight = laneHeight(layer)
                         Box(
