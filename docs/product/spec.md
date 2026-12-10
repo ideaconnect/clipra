@@ -88,7 +88,7 @@ Screens: `Masks`, `Masks--rectangle-inverted`, `TabletEffects`.
 
 - Shapes: None (whole clip), Rectangle, Oval. Invert, feather (0 to 40 px), corner radius.
 - A mask limits an effect (for example Mosaic over a face).
-- Follow face: the mask tracks a face on the device frame by frame.
+- Follow face: the mask tracks a face on the device frame by frame. The tracking runs in the background while the project is open, each clip on its own with its own progress and its own note (no face, failed, or the clip changed meanwhile); clips of the same media take turns. It goes on when the Masks screen closes or another clip is picked, and closing the project stops it.
 - Manual keyframes for the mask.
 
 ## 9. Color

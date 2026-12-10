@@ -5,23 +5,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import tech.idct.clipra.core.data.di.ApplicationScope
 import tech.idct.clipra.core.data.project.OpenProjects
 import tech.idct.clipra.core.data.project.ProjectSession
-import tech.idct.clipra.core.engine.media.FaceTracks
 import tech.idct.clipra.core.engine.media.MediaCache
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.FaceBox
-import tech.idct.clipra.core.model.FaceTracking
 import tech.idct.clipra.core.model.Filters
 import tech.idct.clipra.core.model.Mask
 import tech.idct.clipra.core.model.MaskShape
@@ -43,10 +38,10 @@ data class MasksUiState(
     val loaded: Boolean = false,
     /** Where the editor's playhead was: the mask shown and edited is the one at this moment. */
     val playheadUs: Long = 0,
-    /** Follow face (#52) at work: how far along, 0 to 1; null when it isn't. */
+    /** Follow face (#52) at work on the clip: how far along, 0 to 1; null when it isn't. */
     val tracking: Float? = null,
-    /** The last Follow face found no face in the clip. */
-    val noFace: Boolean = false,
+    /** How the clip's last Follow face ended without a path: no face, failed, or changed. */
+    val note: FollowFaces.Note? = null,
 ) {
     /** The mask at the playhead, its keyframes applied (#21). */
     val mask: Mask?
@@ -65,7 +60,7 @@ data class MasksUiState(
 @HiltViewModel
 class MasksViewModel @Inject constructor(
     private val projects: OpenProjects,
-    private val faces: FaceTracks,
+    private val followFaces: FollowFaces,
     val mediaCache: MediaCache,
     @param:ApplicationScope private val appScope: CoroutineScope,
     savedState: SavedStateHandle,
@@ -78,7 +73,6 @@ class MasksViewModel @Inject constructor(
 
     private var session: ProjectSession? = null
     private val mutableState = MutableStateFlow(MasksUiState(playheadUs = playheadUs))
-    private var tracking: Job? = null
 
     val state: StateFlow<MasksUiState> = mutableState.asStateFlow()
 
@@ -90,12 +84,18 @@ class MasksViewModel @Inject constructor(
                 mutableState.update { it.copy(loaded = true) }
                 return@launch
             }
-            opened.state.collect { session ->
+            // The clip's Follow face goes on in the background (#336): coming back shows it.
+            val key = clipId?.let { FollowFaces.Key(opened.project.id, it) }
+            combine(opened.state, followFaces.statuses) { session, statuses ->
+                session to key?.let { statuses[it] }
+            }.collect { (session, follow) ->
                 mutableState.update {
                     it.copy(
                         project = session.project,
                         clip = clipId?.let { id -> session.project.findClip(id)?.second },
                         loaded = true,
+                        tracking = follow?.progress,
+                        note = follow?.note,
                     )
                 }
             }
@@ -130,46 +130,27 @@ class MasksViewModel @Inject constructor(
 
     /**
      * Follow face (#52): finds the face along the clip (with progress) and makes the mask follow
-     * it as keyframes, in one step; off stops following, leaving the mask where it is.
+     * it as keyframes, in one step; off stops following, leaving the mask where it is. The search
+     * goes on in the background while the project is open ([FollowFaces], #336).
      */
     fun followFace(on: Boolean) {
         val clip = state.value.clip ?: return
+        val session = session ?: return
         if (!on) {
-            tracking?.cancel()
-            tracking = null
-            mutableState.update { it.copy(tracking = null) }
-            if (clip.mask?.followFace == true) {
-                session?.edit(FollowFace(clip.id, null, atUs = playheadUs))
+            followFaces.stop(session.project.id, clip.id)
+            // The session's clip, not the screen's: a path applied just before the stop is
+            // there first.
+            if (session.project.findClip(clip.id)?.second?.mask?.followFace == true) {
+                session.edit(FollowFace(clip.id, null, atUs = playheadUs))
             }
             return
         }
-        if (tracking != null) return
-        val asset = clip.source?.let { state.value.project?.asset(it.mediaId) } ?: return
-        val effect = state.value.effectType
         // The face under the mask, as it is at the playhead.
         val atUs = (playheadUs - clip.startUs).coerceIn(0, clip.durationUs)
         val near = clip.maskAt(atUs)?.takeIf { it.shape != MaskShape.None }?.let {
             FaceBox(it.x, it.y, it.width, it.height)
         }
-        mutableState.update { it.copy(tracking = 0f, noFace = false) }
-        tracking = viewModelScope.launch {
-            val samples = withContext(Dispatchers.Default) {
-                faces.find(
-                    asset,
-                    clip,
-                    atUs,
-                    near,
-                    onProgress = { p -> mutableState.update { it.copy(tracking = p) } },
-                    stopped = { !isActive },
-                )
-            }
-            val path = samples?.let(FaceTracking::track)
-            if (path != null) {
-                session?.edit(FollowFace(clip.id, path, atUs = playheadUs, addIfMissing = effect))
-            }
-            mutableState.update { it.copy(tracking = null, noFace = path == null) }
-            tracking = null
-        }
+        followFaces.start(session, clip.id, atUs, near, effect = state.value.effectType)
     }
 
     fun setBlockSize(size: Float) {

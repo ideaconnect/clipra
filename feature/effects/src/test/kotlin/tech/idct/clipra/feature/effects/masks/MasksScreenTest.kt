@@ -1,6 +1,8 @@
 package tech.idct.clipra.feature.effects.masks
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -29,6 +31,7 @@ import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.feature.effects.assertNoTextCut
 import java.util.Locale
 
 /** The Masks board: Mosaic inside an oval over the face (design/screens/phone/Masks.png). */
@@ -72,15 +75,19 @@ class MasksScreenTest {
 
     private val follows = mutableListOf<Boolean>()
 
+    /** The Follow face card's note; a test may change it once the screen shows. */
+    private val shownNote = mutableStateOf<FollowFaces.Note?>(null)
+
     private fun show(
         mask: Mask,
         locale: Locale = Locale.US,
         tracking: Float? = null,
-        noFace: Boolean = false,
+        note: FollowFaces.Note? = null,
         // A Mosaic a mask added is at full strength (#239).
         effects: List<Effect> = listOf(Effect("mosaic", 1f)),
     ) {
         Locale.setDefault(locale)
+        shownNote.value = note
         val project = project(mask, effects)
         compose.setContent {
             ClipraTheme {
@@ -90,7 +97,7 @@ class MasksScreenTest {
                         project.layers[0].clips[0],
                         loaded = true,
                         tracking = tracking,
-                        noFace = noFace,
+                        note = shownNote.value,
                     ),
                     mask = mask,
                     strength = effects.firstOrNull()?.strength ?: 1f,
@@ -187,9 +194,46 @@ class MasksScreenTest {
 
     @Test
     fun noFaceFound() {
-        show(Mask(MaskShape.Oval), noFace = true)
+        show(Mask(MaskShape.Oval), note = FollowFaces.Note.NoFace)
         compose.onNodeWithText("No face found in this clip").assertExists()
         compose.onNodeWithTag("mask-follow-face").performClick()
         assertEquals(listOf(true), follows)
+    }
+
+    /** The media could not be read, or the path could not be applied (#336). */
+    @Test
+    fun trackingFailed() {
+        show(Mask(MaskShape.Oval), note = FollowFaces.Note.Failed)
+        compose.onNodeWithText("Couldn't track the face in this clip").assertExists()
+        compose.onNodeWithTag("mask-follow-face").assertIsOff()
+    }
+
+    /** The clip was trimmed at its start, sped up or reversed while it was tracked (#336). */
+    @Test
+    fun theClipChangedWhileItWasTracked() {
+        show(Mask(MaskShape.Oval), note = FollowFaces.Note.Changed)
+        compose.onNodeWithText("The clip changed during tracking").assertExists()
+        compose.onNodeWithTag("mask-follow-face").assertIsOff()
+    }
+
+    /**
+     * Every note fits the card on a 360 dp phone, without "…" (#336). Only the note is checked:
+     * the card's default note is cut at 360 dp already (#371).
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xhdpi")
+    fun everyNoteFitsA360DpPhone() = assertEveryNoteFits(Locale.US)
+
+    @Test
+    @Config(qualifiers = "pl-w360dp-h740dp-xhdpi")
+    fun everyNoteFitsA360DpPhoneInPolish() = assertEveryNoteFits(Locale.forLanguageTag("pl-PL"))
+
+    private fun assertEveryNoteFits(locale: Locale) {
+        show(Mask(MaskShape.Oval), locale)
+        FollowFaces.Note.entries.forEach { note ->
+            shownNote.value = note
+            compose.waitForIdle()
+            compose.assertNoTextCut(tag = "mask-follow-note")
+        }
     }
 }
