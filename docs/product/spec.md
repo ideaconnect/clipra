@@ -6,7 +6,7 @@ Screens referenced below live in `design/screens/` (see `design/README.md`). The
 
 ## 1. Principles
 
-1. **On-device only.** Media, transcripts and edits never leave the device. Network is used for three things only: downloading models from their official sources (Wi-Fi only by default), loading ads for free users, and Google Play billing.
+1. **On-device only.** Media, transcripts and edits never leave the device. Network is used for three things only: downloading models from their official sources (Wi-Fi only by default), loading ads for free users, and Google Play billing. A project file the person saves (Save project file, section 2) stays on the device until they move it, as an exported video does; Clipra itself sends nothing anywhere.
 2. **Generic layers.** A project is a stack of layers L1 (bottom) to Ln (top). Any content (video, photo, text, caption, audio, adjustment) can go on any layer. A higher layer covers lower ones; every layer contributes sound. Layers only have hide, mute and lock; all other settings belong to clips.
 3. **Edit on proxies, export from originals.** Preview uses low-resolution proxies; export always renders the original media.
 4. **Nothing hidden behind Pro.** Every editing and AI feature is free. Pro only removes ads.
@@ -25,6 +25,7 @@ Screens: `Main`, `NewProject`, `TabletHome`.
 - Background: Black, White, Yellow, Blur. Fills empty space and is the default colour of text cards. Home's Text card and the Text card template make a card in that colour, with black words on White and Yellow and white words on Black; on Blur the card is black. Saved templates keep their own colours.
 - Blur fills the empty space of the frame, and of each mosaic cell, with its lowest video or photo on screen, turned and mirrored as the clip is, scaled to cover it and blurred, behind every layer, in the preview and the export alike; where there is none it is black. Across a transition the two clips' fills cross-fade. Videos and photos added to a Blur project are placed whole (Fit) so the fill shows around them; on a colour they cover the frame (Fill).
 - Projects autosave continuously. The project format must be versioned.
+- A project moves between Clipra apps as a file (#339, ADR 0008). Save project file, in a project's menu on Home (Rename, Duplicate, Save project file, Delete), writes its `project.json` to Download/Clipra as `<project-name>.clipra.json` and says where: "Saved to Download/Clipra as lisbon-weekend.clipra.json". Only the project goes: its media, imported LUTs, voiceovers and saved text templates stay where they are. Import project, beside Recent on Home, opens the system file picker and adds the picked file as a new project, from this phone, another one or Clipra Desktop. The editor then opens on the Missing media sheet, where Find file relinks each file; the same file (the same fingerprint) only changes the link. A file Clipra can't read is not imported, and Home says "Couldn't read that file"; one from a newer Clipra says "This project is from a newer Clipra. Update the app to open it."
 
 ## 3. Editor and timeline
 

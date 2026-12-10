@@ -4,8 +4,9 @@
 
     <!--
     Backups and device-to-device transfers are off, so projects, media and transcripts are never
-    copied off the device (CLAUDE.md, "On-device only"). dataExtractionRules covers Android 12
-    and later; fullBackupContent covers Android 10 and 11.
+    copied off the device (CLAUDE.md, "On-device only"). Only the person moves a project, as a
+    file they save (Save project file, ADR 0008). dataExtractionRules covers Android 12 and
+    later; fullBackupContent covers Android 10 and 11.
     -->
     <application
         android:name=".ClipraApplication"
