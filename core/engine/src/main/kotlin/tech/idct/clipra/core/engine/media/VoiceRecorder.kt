@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaRecorder
 import android.os.Build
 import dagger.hilt.android.qualifiers.ApplicationContext
+import tech.idct.clipra.core.model.Recordings
 import java.io.File
 import java.util.UUID
 import javax.inject.Inject
@@ -16,9 +17,12 @@ import kotlin.math.log10
  * for only when recording starts.
  */
 @Singleton
-class VoiceRecorder @Inject constructor(@param:ApplicationContext private val context: Context) {
+class VoiceRecorder @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+    private val recordings: Recordings,
+) {
     /** Where recordings live: app storage, kept when the cache is cleared. */
-    val folder: File get() = File(context.filesDir, "recordings")
+    val folder: File get() = recordings.folder
 
     /** Starts recording; throws when the microphone can't be opened. */
     fun start(): Recording {

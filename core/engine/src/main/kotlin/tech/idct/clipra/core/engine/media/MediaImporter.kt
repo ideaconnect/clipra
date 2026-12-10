@@ -127,9 +127,10 @@ class MediaImporter @Inject constructor(
         val folder = target.parentFile!!
         folder.mkdirs()
         val stale = System.currentTimeMillis() - STALE_PARTIAL_MS
-        folder.listFiles { file -> file.name.endsWith(PARTIAL) && file.lastModified() < stale }
-            ?.forEach { it.delete() }
-        val partial = File.createTempFile(".copy", PARTIAL, folder)
+        folder.listFiles { file ->
+            file.name.endsWith(SharedCopies.PARTIAL) && file.lastModified() < stale
+        }?.forEach { it.delete() }
+        val partial = File.createTempFile(".copy", SharedCopies.PARTIAL, folder)
         try {
             val input = context.contentResolver.openInputStream(uri)
                 ?: throw IOException("The shared item can't be opened")
@@ -167,9 +168,6 @@ class MediaImporter @Inject constructor(
     }
 
     private companion object {
-        /** The ending of a copy being written. */
-        const val PARTIAL = ".part"
-
         /** No copy takes a day: a partial file that old was left by a killed app. */
         const val STALE_PARTIAL_MS = 24 * 60 * 60 * 1000L
     }

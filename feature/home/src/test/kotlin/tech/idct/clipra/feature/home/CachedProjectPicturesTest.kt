@@ -30,6 +30,7 @@ import tech.idct.clipra.core.engine.media.Thumbnails
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.Recordings
 import tech.idct.clipra.core.model.SharedCopies
 import java.io.File
 
@@ -56,7 +57,9 @@ class CachedProjectPicturesTest {
         originals = folder.newFolder("originals")
         files = ProjectFiles(folder.newFolder("projects"))
         val copies = SharedCopies(File(folder.root, "shared"))
-        repository = ProjectRepository(files, NoIndex, { 0L }, Dispatchers.IO, copies)
+        val recordings = Recordings(File(folder.root, Recordings.FOLDER))
+        repository =
+            ProjectRepository(files, NoIndex, { 0L }, Dispatchers.IO, copies, recordings)
         // Two photos on the card, with the cache emptied.
         val media = listOf(photo("stamp"), photo("tram"))
         project = Project(id = "lisbon", name = "Lisbon weekend", media = media)

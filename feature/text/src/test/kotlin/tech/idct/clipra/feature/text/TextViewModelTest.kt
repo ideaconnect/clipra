@@ -30,6 +30,7 @@ import tech.idct.clipra.core.model.Background
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Format
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.Recordings
 import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.model.TextColors
 import tech.idct.clipra.core.model.TextTemplate
@@ -80,7 +81,9 @@ class TextViewModelTest {
         val project = Project(id = "p", name = "p", format = Format(background = background))
         val files = ProjectFiles(folder.newFolder("projects")).apply { write(project) }
         val copies = SharedCopies(File(folder.root, "shared"))
-        val repository = ProjectRepository(files, NoIndex, { 0L }, Dispatchers.IO, copies)
+        val recordings = Recordings(File(folder.root, Recordings.FOLDER))
+        val repository =
+            ProjectRepository(files, NoIndex, { 0L }, Dispatchers.IO, copies, recordings)
         return TextViewModel(
             projects = OpenProjects(repository, scope),
             templateStore = TextTemplateRepository(store("templates")),

@@ -4,7 +4,19 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Looper
+import androidx.compose.material3.Text
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.CoroutineDispatcher
@@ -15,6 +27,8 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.Serializable
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,6 +48,7 @@ import tech.idct.clipra.core.data.db.ProjectIndexEntry
 import tech.idct.clipra.core.data.project.OpenProjects
 import tech.idct.clipra.core.data.project.ProjectFiles
 import tech.idct.clipra.core.data.project.ProjectRepository
+import tech.idct.clipra.core.designsystem.ClipraTheme
 import tech.idct.clipra.core.engine.media.Cutouts
 import tech.idct.clipra.core.engine.media.DecodedSounds
 import tech.idct.clipra.core.engine.media.LastingAccess
@@ -47,9 +62,11 @@ import tech.idct.clipra.core.engine.media.Stabilizer
 import tech.idct.clipra.core.engine.media.VoiceCleaner
 import tech.idct.clipra.core.engine.media.VoiceRecorder
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.Recordings
 import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.models.ModelStore
 import java.io.File
+import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 
@@ -57,13 +74,17 @@ import java.util.concurrent.Executors
  * A project made from another app's share (#338) takes the shared items in as the editor opens,
  * in the order they were shared. An item that can't be read, or a link a share may not bring, is
  * left out and the editor says so. No sender measured offered lasting access, so the items are
- * copied, and the project still has them once the grant has ended.
+ * copied, and the project still has them once the grant has ended. A copy no project links any
+ * more is deleted once the editor, the last open project, closes (#361).
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
 class EditorShareTest {
     @get:Rule
     val folder = TemporaryFolder()
+
+    @get:Rule
+    val compose = createComposeRule()
 
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -73,6 +94,10 @@ class EditorShareTest {
     private lateinit var cache: MediaCache
     private lateinit var work: TestProxyWork
     private lateinit var sender: PhotoPickerProvider
+
+    /** The editor's project files and open projects, as [editor] made them. */
+    private lateinit var files: ProjectFiles
+    private lateinit var projects: OpenProjects
 
     /** A project as New project makes it: one empty layer. */
     private val project = Project(id = "shared", name = "Shared")
@@ -197,6 +222,134 @@ class EditorShareTest {
         assertFalse(copied.id in state.missingMedia)
     }
 
+    /**
+     * Undo of a share's import (#361): once the editor has closed, and with it the last open
+     * project, the copy no project links any more is gone.
+     */
+    @Test
+    fun anUndoneShareLeavesNoCopyOnceTheEditorCloses() {
+        val editor = editor()
+        editor.importShared(listOf(video("a")))
+        editor.awaitState { !it.importing && it.project!!.mainClips().size == 1 }
+        assertEquals(1, copies().size)
+
+        editor.undo()
+        editor.leave()
+
+        assertEquals(emptyList<File>(), copies())
+    }
+
+    /** A share the project keeps keeps its copy once the editor has closed, linked by it. */
+    @Test
+    fun aKeptShareKeepsItsCopyOnceTheEditorCloses() {
+        val editor = editor()
+        editor.importShared(listOf(video("a")))
+        editor.awaitState { !it.importing && it.project!!.mainClips().size == 1 }
+
+        editor.leave()
+
+        val copy = copies().single()
+        val link = files.read(project.id)!!.media.single().uri
+        assertEquals(copy.canonicalFile, SharedCopies(copy.parentFile!!).copyAt(link))
+    }
+
+    /**
+     * While the editor is open its Redo can bring the copy back, so another project closing
+     * meanwhile leaves the copy alone, even once the Undo is saved.
+     */
+    @Test
+    fun anOpenEditorsUndoneShareKeepsItsCopyWhenAnotherProjectCloses() {
+        val editor = editor()
+        editor.importShared(listOf(video("a")))
+        editor.awaitState { !it.importing && it.project!!.mainClips().size == 1 }
+        editor.undo()
+        // The autosave has written the Undo: the saved project links nothing.
+        awaitSaved { it.media.isEmpty() }
+
+        files.write(Project(id = "other", name = "Other"))
+        runBlocking {
+            projects.acquire("other")
+            projects.release("other")
+        }
+
+        editor.redo()
+        val state = editor.awaitState { it.project!!.media.isNotEmpty() }
+        assertTrue(File(URI(state.project!!.media.single().uri)).exists())
+    }
+
+    /**
+     * The editor's route takes the share in once (#338): coming back to it from another screen,
+     * where its composition was left, imports nothing again.
+     */
+    @Test
+    @Config(qualifiers = "w390dp-h844dp-xhdpi")
+    fun comingBackToTheEditorDoesNotTakeTheShareAgain() {
+        val editor = editor()
+        val links = listOf(video("a"))
+        val actions = EditorActions(onClose = {}, onExport = { _, _ -> }, onTool = { _, _ -> })
+        lateinit var navigation: NavHostController
+        compose.setContent {
+            navigation = rememberNavController()
+            ClipraTheme {
+                NavHost(navigation, EditorRoute(projectId = project.id, shared = links)) {
+                    composable<EditorRoute> { entry ->
+                        val route = entry.toRoute<EditorRoute>()
+                        EditorRoute(actions, shared = route.shared, viewModel = editor)
+                    }
+                    composable<Elsewhere> { Text("Elsewhere") }
+                }
+            }
+        }
+        editor.awaitRoute { !it.importing && it.project!!.mainClips().size == 1 }
+
+        compose.runOnIdle { navigation.navigate(Elsewhere) }
+        compose.onNodeWithText("Elsewhere").assertExists()
+        compose.runOnIdle { navigation.popBackStack() }
+        compose.onNodeWithTag("screen:Editor").assertExists()
+
+        val state = editor.awaitRoute { !it.importing }
+        assertEquals(listOf("a.mp4"), state.project!!.mainClips())
+    }
+
+    /** Another screen the editor's route can be left for. */
+    @Serializable
+    data object Elsewhere
+
+    /** [awaitState] while the editor's route is composed: its frames go on meanwhile. */
+    private fun EditorViewModel.awaitRoute(done: (EditorUiState) -> Boolean): EditorUiState {
+        compose.waitUntil(timeoutMillis = 5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            state.value.loaded && done(state.value)
+        }
+        return state.value
+    }
+
+    /** The files in the copies' folder. */
+    private fun copies(): List<File> = File(folder.root, SharedCopies.FOLDER).listFiles().orEmpty()
+        .toList()
+
+    /** Leaves the editor, as going back from it does, and waits for its project to close. */
+    private fun EditorViewModel.leave() {
+        val editor = this
+        val store = ViewModelStore()
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = editor as T
+        }
+        ViewModelProvider(store, factory)[EditorViewModel::class.java]
+        store.clear()
+        background.awaitIdle()
+    }
+
+    /** Waits until the saved project is [done]. */
+    private fun awaitSaved(done: (Project) -> Boolean) {
+        repeat(500) {
+            if (files.read(project.id)?.let(done) == true) return
+            Thread.sleep(10)
+        }
+        error("The project was never saved so: ${files.read(project.id)}")
+    }
+
     private fun Project.mainClips(): List<String> = layers.first().clips.map { clip ->
         media.single { it.id == clip.source?.mediaId }.displayName
     }
@@ -234,19 +387,23 @@ class EditorShareTest {
     ): EditorViewModel {
         val files = ProjectFiles(folder.newFolder("projects"))
         files.write(project)
+        this.files = files
         val copies = SharedCopies(File(folder.root, "shared"))
-        val repository = ProjectRepository(files, NoIndex, { 0L }, io, copies)
+        val recordings = Recordings(File(folder.root, Recordings.FOLDER))
+        val repository =
+            ProjectRepository(files, NoIndex, { 0L }, io, copies, recordings)
         val voices = VoiceCleaner(context, cache, ModelStore(folder.newFolder("models")))
         val proxies = Proxies(context, cache)
+        projects = OpenProjects(repository, scope)
         return EditorViewModel(
             context = context,
-            projects = OpenProjects(repository, scope),
+            projects = projects,
             importer = MediaImporter(context, cache, proxies, copies, access),
             mediaCache = cache,
             proxies = proxies,
             voices = voices,
             analyzer = SoundAnalyzer(cache, voices),
-            recorder = VoiceRecorder(context),
+            recorder = VoiceRecorder(context, recordings),
             cutouts = Cutouts(context, cache),
             stabilizer = Stabilizer(context, cache),
             reversedSounds = ReversedSounds(context, cache),

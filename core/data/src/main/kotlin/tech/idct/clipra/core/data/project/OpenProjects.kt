@@ -34,15 +34,22 @@ class OpenProjects @Inject constructor(
         session
     }
 
-    /** Hands back a session from [acquire]; the last release saves and closes it. */
+    /**
+     * Hands back a session from [acquire]; the last release saves and closes it. Once no project
+     * is open, the copies and voiceovers no project links are deleted
+     * ([ProjectRepository.deleteUnlinkedFiles], #361): only then can no undo history bring a
+     * link back, and no import be about to place one. Both happen under the lock [acquire]
+     * takes, so a project opened meanwhile waits, and a project closing at the same time can't
+     * save its last edits after the links were read.
+     */
     suspend fun release(id: String) {
-        val closing = mutex.withLock {
+        mutex.withLock {
             val entry = open[id] ?: return
             entry.users--
             if (entry.users > 0) return
             open.remove(id)
-            entry.session
+            entry.session.close()
+            if (open.isEmpty()) repository.deleteUnlinkedFiles()
         }
-        closing.close()
     }
 }

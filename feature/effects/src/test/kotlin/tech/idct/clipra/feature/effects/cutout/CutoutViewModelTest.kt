@@ -49,6 +49,7 @@ import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.Recordings
 import tech.idct.clipra.core.model.SharedCopies
 import java.io.File
 
@@ -167,7 +168,9 @@ class CutoutViewModelTest {
         )
         val files = ProjectFiles(folder.newFolder("projects")).apply { write(project) }
         val copies = SharedCopies(File(folder.root, "shared"))
-        val repository = ProjectRepository(files, NoIndex, { 0L }, Dispatchers.IO, copies)
+        val recordings = Recordings(File(folder.root, Recordings.FOLDER))
+        val repository =
+            ProjectRepository(files, NoIndex, { 0L }, Dispatchers.IO, copies, recordings)
         return CutoutViewModel(
             context = context,
             projects = OpenProjects(repository, scope),

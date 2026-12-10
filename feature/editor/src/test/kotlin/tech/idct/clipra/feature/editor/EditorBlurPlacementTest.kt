@@ -47,6 +47,7 @@ import tech.idct.clipra.core.model.Format
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.Recordings
 import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.models.ModelStore
 import java.io.File
@@ -155,7 +156,9 @@ class EditorBlurPlacementTest {
         val files = ProjectFiles(folder.newFolder())
         files.write(project)
         val copies = SharedCopies(File(folder.root, "shared"))
-        val repository = ProjectRepository(files, NoIndex, { 0L }, Dispatchers.IO, copies)
+        val recordings = Recordings(File(folder.root, Recordings.FOLDER))
+        val repository =
+            ProjectRepository(files, NoIndex, { 0L }, Dispatchers.IO, copies, recordings)
         val voices = VoiceCleaner(context, cache, ModelStore(folder.newFolder()))
         val proxies = Proxies(context, cache)
         return EditorViewModel(
@@ -166,7 +169,7 @@ class EditorBlurPlacementTest {
             proxies = proxies,
             voices = voices,
             analyzer = SoundAnalyzer(cache, voices),
-            recorder = VoiceRecorder(context),
+            recorder = VoiceRecorder(context, recordings),
             cutouts = Cutouts(context, cache),
             stabilizer = Stabilizer(context, cache),
             reversedSounds = ReversedSounds(context, cache),

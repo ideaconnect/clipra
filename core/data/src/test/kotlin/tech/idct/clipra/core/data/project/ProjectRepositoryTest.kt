@@ -4,9 +4,16 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -24,6 +31,8 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import tech.idct.clipra.core.data.db.ClipraDatabase
+import tech.idct.clipra.core.data.db.ProjectIndexDao
+import tech.idct.clipra.core.data.db.ProjectIndexEntry
 import tech.idct.clipra.core.model.AspectRatio
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
@@ -37,6 +46,7 @@ import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.ProjectJson
+import tech.idct.clipra.core.model.Recordings
 import tech.idct.clipra.core.model.Resolution
 import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.model.edit.AddClip
@@ -45,6 +55,9 @@ import tech.idct.clipra.core.model.edit.LayerTarget
 import tech.idct.clipra.core.model.edit.RelinkMedia
 import tech.idct.clipra.core.model.edit.SetLayerLocked
 import java.io.File
+import java.net.URI
+import java.nio.file.Files
+import kotlin.coroutines.CoroutineContext
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
@@ -56,6 +69,7 @@ class ProjectRepositoryTest {
     private lateinit var repository: ProjectRepository
     private lateinit var directory: File
     private lateinit var copies: SharedCopies
+    private lateinit var recordings: Recordings
     private var now = 1_000L
 
     @Before
@@ -66,12 +80,15 @@ class ProjectRepositoryTest {
             .build()
         directory = folder.newFolder("projects")
         copies = SharedCopies(folder.newFolder(SharedCopies.FOLDER))
+        // Made by the tests that need it, as the recorder makes it.
+        recordings = Recordings(File(folder.root, Recordings.FOLDER))
         repository = ProjectRepository(
             files = ProjectFiles(directory),
             index = database.projectIndexDao(),
             clock = { now },
             io = UnconfinedTestDispatcher(),
             copies = copies,
+            recordings = recordings,
         )
     }
 
@@ -192,6 +209,193 @@ class ProjectRepositoryTest {
         assertEquals("Renamed", repository.load(project.id)!!.name)
         assertNotSame(editor, open.acquire(project.id))
         assertNull(open.acquire("missing"))
+    }
+
+    /**
+     * An Undo of a share's import (#361) leaves a copy that no project links: it goes once the
+     * last open project closes, when no undo history can bring the link back.
+     */
+    @Test
+    fun aCopyAnUndoUnlinkedGoesWhenTheLastProjectCloses() = runTest {
+        val project = repository.create("Shared", Format())
+        val copy = copy("abc.mp4")
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        session.edit { it.copy(media = listOf(linking("abc", copy))) }
+        session.undo()
+
+        open.release(project.id)
+
+        assertFalse(copy.exists())
+    }
+
+    /** While another project is open, its Redo can link the copy again: the copy stays. */
+    @Test
+    fun aCopyStaysWhileAnotherProjectIsOpen() = runTest {
+        val first = repository.create("First", Format())
+        val second = repository.create("Second", Format())
+        val copy = copy("abc.mp4")
+        val open = OpenProjects(repository, backgroundScope)
+        val editing = open.acquire(first.id)!!
+        open.acquire(second.id)!!
+        editing.edit { it.copy(media = listOf(linking("abc", copy))) }
+        editing.undo()
+        // Saved without the link.
+        editing.flush()
+
+        open.release(second.id)
+
+        assertTrue(copy.exists())
+        editing.redo()
+        assertTrue(File(URI(editing.project.media.single().uri)).exists())
+    }
+
+    /** The closing project's last edits are saved before the links are read. */
+    @Test
+    fun aCopyTheLastUnsavedEditLinksStays() = runTest {
+        val project = repository.create("Shared", Format())
+        val copy = copy("abc.mp4")
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        // Not saved yet: the autosave waits for the edits to pause.
+        session.edit { it.copy(media = listOf(linking("abc", copy))) }
+
+        open.release(project.id)
+
+        assertTrue(copy.exists())
+        assertEquals(copy, copies.copyAt(repository.load(project.id)!!.media.single().uri))
+    }
+
+    /**
+     * Only what no project links goes. A link is compared as a file, so a project that writes
+     * it as `Uri.fromFile` does (`file:///...`) keeps its copy.
+     */
+    @Test
+    fun aCopyAnotherProjectLinksStays() = runTest {
+        val linked = copy("linked.mp4")
+        val unlinked = copy("unlinked.mp4")
+        val other = repository.create("Other", Format())
+        val link = MediaAsset("linked", "file://${linked.absolutePath}", MediaKind.Video)
+        repository.save(other.copy(media = listOf(link)))
+        val project = repository.create("Opened", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        open.acquire(project.id)!!
+
+        open.release(project.id)
+
+        assertTrue(linked.exists())
+        assertFalse(unlinked.exists())
+    }
+
+    /** A project that can't be read may link any of them: nothing is deleted. */
+    @Test
+    fun aProjectThatCannotBeReadKeepsEveryCopy() = runTest {
+        val copy = copy("abc.mp4")
+        File(directory, "broken/project.json").apply {
+            parentFile!!.mkdirs()
+            writeText("not a project")
+        }
+        val project = repository.create("Opened", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        open.acquire(project.id)!!
+
+        open.release(project.id)
+
+        assertTrue(copy.exists())
+    }
+
+    /**
+     * Only plain files directly inside the folder are looked at: links to a folder and to a file
+     * elsewhere, a file in a folder below and a copy still being written all stay, and so does
+     * what the links lead to.
+     */
+    @Test
+    fun onlyFilesDirectlyInsideTheFolderAreLookedAt() = runTest {
+        val outside = folder.newFolder("outside")
+        val elsewhere = File(outside, "elsewhere.mp4").apply { writeText("elsewhere") }
+        val folderLink = File(copies.folder, "outside").toPath()
+        Files.createSymbolicLink(folderLink, outside.toPath())
+        val fileLink = File(copies.folder, "elsewhere.mp4").toPath()
+        Files.createSymbolicLink(fileLink, elsewhere.toPath())
+        val deeper = File(copies.folder, "deeper/abc.mp4").apply {
+            parentFile!!.mkdirs()
+            writeText("deeper")
+        }
+        val partial = copy(".copy123.part")
+        val project = repository.create("Opened", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        open.acquire(project.id)!!
+
+        open.release(project.id)
+
+        assertTrue(elsewhere.exists())
+        assertTrue(Files.isSymbolicLink(folderLink))
+        assertTrue(Files.isSymbolicLink(fileLink))
+        assertTrue(deeper.exists())
+        assertTrue(partial.exists())
+    }
+
+    /**
+     * Voiceovers (#41) follow the same rule: one an Undo unlinked goes, and one another project
+     * links stays, also when that project links it as not recorded there (an imported project).
+     */
+    @Test
+    fun aRecordingNoProjectLinksGoesAndALinkedOneStays() = runTest {
+        recordings.folder.mkdirs()
+        val undone = File(recordings.folder, "undone.m4a").apply { writeText("voice") }
+        val imported = File(recordings.folder, "imported.m4a").apply { writeText("voice") }
+        val other = repository.create("Imported", Format())
+        repository.save(other.copy(media = listOf(linking("imported", imported))))
+        val project = repository.create("Voiceover", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        session.edit { it.copy(media = listOf(linking("undone", undone, recorded = true))) }
+        session.undo()
+
+        open.release(project.id)
+
+        assertFalse(undone.exists())
+        assertTrue(imported.exists())
+    }
+
+    /**
+     * Two projects closing at once, the first while its autosave is still being written: the
+     * second reads the links only after the first has saved its last edits.
+     */
+    @Test
+    fun aProjectClosingMeanwhileSavesBeforeTheLinksAreRead() = runTest {
+        // Saves and the clean-up wait for this test to let them run.
+        val disk = HeldDispatcher()
+        val files = ProjectFiles(directory)
+        val slow = ProjectRepository(files, NoIndex, { now }, disk, copies, recordings)
+        val copy = copy("abc.mp4")
+        files.write(Project(id = "first", name = "First"))
+        files.write(Project(id = "second", name = "Second"))
+        val open = OpenProjects(slow, backgroundScope)
+        val step = {
+            repeat(20) {
+                runCurrent()
+                disk.runHeld()
+            }
+        }
+        val first = async { open.acquire("first")!! }
+        launch { open.acquire("second") }
+        step()
+        val editing = first.await()
+        editing.edit { it.copy(name = "Renamed") }
+        // The autosave of the rename starts, and waits for the disk.
+        advanceTimeBy(1_000)
+        editing.edit { it.copy(media = listOf(linking("abc", copy))) }
+        val closing = launch { open.release("first") }
+        runCurrent()
+        val last = launch { open.release("second") }
+        runCurrent()
+
+        step()
+
+        assertTrue(closing.isCompleted && last.isCompleted)
+        assertTrue(copy.exists())
+        assertEquals(copy, copies.copyAt(files.read("first")!!.media.single().uri))
     }
 
     /** A voiceover (#41) goes with the last project that uses it. */
@@ -410,6 +614,41 @@ class ProjectRepositoryTest {
             }
         }
         assertEquals(listOf(project.id), repository.observeRecent().first().map { it.id })
+    }
+
+    /** A file in the copies' folder, as the importer leaves a copy there. */
+    private fun copy(name: String) = File(copies.folder, name).apply { writeText(name) }
+
+    /** Media linking [file], written as `File.toURI` writes it. */
+    private fun linking(id: String, file: File, recorded: Boolean = false) =
+        MediaAsset(id, file.toURI().toString(), MediaKind.Audio, recorded = recorded)
+
+    /** Home's index, which the clean-up doesn't read. */
+    private object NoIndex : ProjectIndexDao {
+        override fun observeAll(): Flow<List<ProjectIndexEntry>> = flowOf(emptyList())
+
+        override suspend fun get(id: String): ProjectIndexEntry? = null
+
+        override suspend fun upsert(entry: ProjectIndexEntry) = Unit
+
+        override suspend fun delete(id: String) = Unit
+    }
+
+    /** A disk that writes only when the test lets it: holds its work until [runHeld]. */
+    private class HeldDispatcher : CoroutineDispatcher() {
+        private val held = ArrayDeque<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            synchronized(held) { held.addLast(block) }
+        }
+
+        /** Runs what was held, in the order it came, and what it hands over meanwhile. */
+        fun runHeld() {
+            while (true) {
+                val next = synchronized(held) { held.removeFirstOrNull() } ?: return
+                next.run()
+            }
+        }
     }
 
     private companion object {
