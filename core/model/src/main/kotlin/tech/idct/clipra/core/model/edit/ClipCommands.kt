@@ -173,7 +173,7 @@ data class DeleteClip(val clipId: String, val ripple: Boolean = true) : EditComm
         val (layer, clip) = project.clipWithLayer(clipId)
         layer.requireUnlocked()
         if (clip.type == ClipType.Caption) return project.removeClips(setOf(clipId))
-        val removed = project.removeClips(project.linkedPartners(clipId) + clipId)
+        val removed = project.removeClips(project.takenAlong(clip) + clipId)
         if (!ripple) return removed
         val later = removed.layer(layer.id).clips.filter {
             it.startUs >= clip.endUs

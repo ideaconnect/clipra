@@ -42,7 +42,8 @@ import kotlin.math.ln
 
 /**
  * The tablet toolbar (TabletEditor board, #69): the clip tools as labelled buttons, Snap and
- * Ripple, and the timeline zoom. Clip tools are off until a clip is selected.
+ * Ripple, and the timeline zoom. Clip tools are off until a clip is selected, and Paste (#340)
+ * until a clip is copied.
  */
 @Composable
 internal fun TabletToolbar(
@@ -79,6 +80,15 @@ internal fun TabletToolbar(
                 ClipraIcons.Duplicate,
                 clip,
                 callbacks.onDuplicate,
+            )
+            // Copy, Cut and Paste (#340); Paste is off while nothing is copied.
+            ToolButton(R.string.editor_tool_copy, ClipraIcons.Copy, clip, callbacks.onCopy)
+            ToolButton(R.string.editor_tool_cut, ClipraIcons.Cut, clip, callbacks.onCut)
+            ToolButton(
+                R.string.editor_tool_paste,
+                ClipraIcons.Paste,
+                state.canPaste,
+                callbacks.onPaste,
             )
             ToolButton(R.string.editor_tool_speed, ClipraIcons.Speed, timed, onSpeed)
             ToolButton(R.string.editor_tool_freeze, ClipraIcons.Freeze, video, callbacks.onFreeze)

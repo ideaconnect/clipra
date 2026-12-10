@@ -43,6 +43,9 @@
     <string name="editor_tool_mask">Maska</string>
     <string name="editor_tool_layer">Warstwa</string>
     <string name="editor_tool_duplicate">Duplikuj</string>
+    <string name="editor_tool_copy">Kopiuj</string>
+    <string name="editor_tool_cut">Wytnij</string>
+    <string name="editor_tool_paste">Wklej</string>
     <string name="editor_tool_delete">Usuń</string>
     <string name="editor_tool_freeze">Stopklatka</string>
     <string name="editor_tool_speed">Prędkość</string>

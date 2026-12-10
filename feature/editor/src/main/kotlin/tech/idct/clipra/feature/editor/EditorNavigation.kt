@@ -513,6 +513,9 @@ private fun EditorRoute(
             viewModel.stepFrame(it)
         },
         onMoveLayer = viewModel::moveLayer,
+        onCopy = viewModel::copyClip,
+        onCut = viewModel::cutClip,
+        onPaste = viewModel::pasteClip,
         onFreeze = viewModel::freeze,
         onReverse = {
             if (selected?.hasSpeed() == true) {
