@@ -31,7 +31,18 @@ import kotlin.math.abs
 class FaceTracks @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val cache: MediaCache,
-) {
+) : FaceFinder {
+    /** Follow face's search: the short-range face detector, as a mask is put on a near face. */
+    override fun find(
+        asset: MediaAsset,
+        clip: Clip,
+        atUs: Long,
+        near: FaceBox?,
+        onProgress: (Float) -> Unit,
+        stopped: () -> Boolean,
+    ): List<FaceSample>? =
+        find(asset, clip, atUs, near, onProgress, stopped, FaceDetector.Range.Short)
+
     /**
      * Where the face is along [clip] (clip time), sample by sample; null where none was seen.
      * The face is the one nearest [near] at [atUs] (clip time; where the mask is, so a mask put
