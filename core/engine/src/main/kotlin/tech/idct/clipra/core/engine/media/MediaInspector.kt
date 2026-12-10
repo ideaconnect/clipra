@@ -11,6 +11,8 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
+import java.nio.ByteBuffer
+import java.nio.channels.SeekableByteChannel
 import java.security.MessageDigest
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -62,24 +64,35 @@ object MediaInspector {
     fun fingerprint(context: Context, uri: Uri): String = sample(context, uri).first
 
     /** The fingerprint and the size in bytes, from one look at the file. */
-    private fun sample(context: Context, uri: Uri): Pair<String, Long> {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val size = context.contentResolver.openFileDescriptor(uri, "r")!!.use { descriptor ->
-            val bytes = descriptor.statSize
-            digest.update(bytes.toString().toByteArray())
-            java.io.FileInputStream(descriptor.fileDescriptor).channel.use { channel ->
-                val buffer = java.nio.ByteBuffer.allocate(SAMPLE_BYTES)
-                for (position in listOf(0L, maxOf(0L, bytes - SAMPLE_BYTES))) {
-                    buffer.clear()
-                    channel.position(position)
-                    channel.read(buffer)
-                    buffer.flip()
-                    digest.update(buffer)
-                }
+    private fun sample(context: Context, uri: Uri): Pair<String, Long> =
+        context.contentResolver.openFileDescriptor(uri, "r")!!.use { descriptor ->
+            val size = descriptor.statSize
+            val id = java.io.FileInputStream(descriptor.fileDescriptor).channel.use {
+                fingerprint(it, size)
             }
-            bytes
+            id to maxOf(0L, size)
         }
-        return digest.digest().joinToString("") { "%02x".format(it) } to maxOf(0L, size)
+
+    /**
+     * The fingerprint of [size] bytes readable from [channel]: SHA-256 over the size as decimal
+     * text, the first megabyte and the last one. Clipra Desktop computes the same
+     * (`clipra-media` `fingerprint`), so a project relinks there and here alike (#339).
+     */
+    internal fun fingerprint(channel: SeekableByteChannel, size: Long): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(size.toString().toByteArray())
+        val buffer = ByteBuffer.allocate(SAMPLE_BYTES)
+        for (position in listOf(0L, maxOf(0L, size - SAMPLE_BYTES))) {
+            buffer.clear()
+            channel.position(position)
+            // A read may stop short of a full buffer; the sample is all there is up to the end.
+            while (buffer.hasRemaining()) {
+                if (channel.read(buffer) < 0) break
+            }
+            buffer.flip()
+            digest.update(buffer)
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun displayName(context: Context, uri: Uri): String =

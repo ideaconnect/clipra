@@ -11,6 +11,7 @@ Each record says what was decided, why, and what follows from it, so every contr
 | [0005](0005-min-sdk.md) | Android 10 and later | Accepted |
 | [0006](0006-license-policy.md) | License policy: Apache-2.0 app, permissive dependencies only | Accepted, amended by 0007 |
 | [0007](0007-offline-translation.md) | Offline translation: Marian with Mozilla's Firefox Translations models | Accepted |
+| [0008](0008-project-files.md) | Project files: saved by the person, imported on Home | Accepted |
 
 ## Template
 

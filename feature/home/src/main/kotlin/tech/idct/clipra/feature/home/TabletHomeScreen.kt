@@ -130,6 +130,7 @@ fun TabletHomeScreen(
                 fullWidth {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.weight(1f)) { RecentHeader(recent?.size ?: 0) }
+                        ImportProject(projectActions.onImport)
                         OrderPicker(order) { order = it }
                     }
                 }

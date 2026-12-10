@@ -309,7 +309,10 @@ class ExportManager internal constructor(
         private const val TAG = "ExportManager"
 
         /** "lisbon-weekend.mp4": the project name as a file name; MediaStore adds a number if taken. */
-        fun fileName(projectName: String): String {
+        fun fileName(projectName: String): String = baseName(projectName) + ".mp4"
+
+        /** "lisbon-weekend": the project name as the start of a file name. */
+        fun baseName(projectName: String): String {
             // "ł" has no decomposition, so it is mapped by hand.
             val latin = projectName.replace('ł', 'l').replace('Ł', 'L')
             val plain = Normalizer.normalize(
@@ -317,7 +320,7 @@ class ExportManager internal constructor(
                 Normalizer.Form.NFD,
             ).replace(Regex("\\p{M}"), "")
             val slug = plain.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(60)
-            return (slug.ifEmpty { "clipra" }) + ".mp4"
+            return slug.ifEmpty { "clipra" }
         }
     }
 }

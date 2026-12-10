@@ -45,6 +45,13 @@
     <string name="home_menu_rename">Zmień nazwę</string>
     <string name="home_menu_duplicate">Duplikuj</string>
     <string name="home_menu_delete">Usuń</string>
+    <string name="home_menu_save_file">Zapisz plik projektu</string>
+    <string name="home_import">Importuj projekt</string>
+    <!-- After Save project file (#339): "Saved to Download/Clipra as lisbon-weekend.clipra.json". -->
+    <string name="home_file_saved">Zapisano w Download/Clipra jako %1$s</string>
+    <string name="home_file_save_failed">Nie udało się zapisać pliku projektu</string>
+    <string name="home_import_failed">Nie udało się odczytać tego pliku</string>
+    <string name="home_import_newer">Ten projekt pochodzi z nowszej wersji Clipra. Zaktualizuj aplikację, aby go otworzyć.</string>
     <string name="home_rename_title">Zmień nazwę projektu</string>
     <string name="home_rename_label">Nazwa</string>
     <string name="home_delete_title">Usunąć „%1$s”?</string>
