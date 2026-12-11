@@ -131,6 +131,7 @@ class AudioPanelTest {
         Locale.setDefault(Locale.forLanguageTag("pl-PL"))
         show()
         compose.onNodeWithText("Klip na warstwie L2").assertExists()
+        compose.assertNoTextCut()
         compose.onRoot().captureRoboImage(roborazziOptions = options)
     }
 }
