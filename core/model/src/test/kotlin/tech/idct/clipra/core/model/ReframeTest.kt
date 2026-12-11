@@ -23,6 +23,14 @@ class ReframeTest {
         hasAudio = true,
     )
 
+    private val photo = MediaAsset(
+        "photo",
+        "content://photo",
+        MediaKind.Photo,
+        width = 1920,
+        height = 1080,
+    )
+
     private fun samples(vararg points: Point?) =
         points.mapIndexed { i, p -> i * Reframe.SAMPLE_US to p }
 
@@ -43,21 +51,29 @@ class ReframeTest {
     @Test
     fun onlyClipsCoveringTheFrameGetACropPath() {
         val clip = Clip("v", ClipType.Video, 0, sec, MediaRef("tram", 0, sec))
-        assertTrue(Reframe.follows(clip))
-        assertTrue(Reframe.follows(clip.copy(type = ClipType.Photo)))
+        assertTrue(Reframe.follows(clip, Background.Black))
+        assertTrue(Reframe.follows(clip.copy(type = ClipType.Photo), Background.Black))
         // Picture in picture, turned, fitted, in a mosaic cell, keyframed: they keep their place.
-        assertFalse(Reframe.follows(clip.copy(transform = Keyframed(Transform(scale = 0.5f)))))
-        assertFalse(Reframe.follows(clip.copy(transform = Keyframed(Transform(rotation = 5f)))))
-        assertFalse(Reframe.follows(clip.copy(transform = Keyframed(Transform(fit = Fit.Fit)))))
-        assertFalse(Reframe.follows(clip.copy(cell = 1)))
+        val black = Background.Black
+        assertFalse(
+            Reframe.follows(clip.copy(transform = Keyframed(Transform(scale = 0.5f))), black),
+        )
+        assertFalse(
+            Reframe.follows(clip.copy(transform = Keyframed(Transform(rotation = 5f))), black),
+        )
+        assertFalse(
+            Reframe.follows(clip.copy(transform = Keyframed(Transform(fit = Fit.Fit))), black),
+        )
+        assertFalse(Reframe.follows(clip.copy(cell = 1), black))
         assertFalse(
             Reframe.follows(
                 clip.copy(
                     transform = Keyframed(Transform(), listOf(Keyframe(0, Transform(x = 0.1f)))),
                 ),
+                black,
             ),
         )
-        assertFalse(Reframe.follows(clip.copy(type = ClipType.Text, source = null)))
+        assertFalse(Reframe.follows(clip.copy(type = ClipType.Text, source = null), black))
     }
 
     @Test
@@ -243,5 +259,265 @@ class ReframeTest {
             null,
         )
         assertEquals(title.transform, loose.findClip("title")!!.second.transform)
+    }
+
+    @Test
+    fun aClipPlacedWholeOnBlurFollowsAndCoversLikeAFillClip() {
+        val moving = (0..40).map { it * Reframe.SAMPLE_US to Point(0.3f + it * 0.01f, 0.5f) }
+        fun project(background: Background) = Project(
+            "p",
+            "p",
+            format = Format(ratio = AspectRatio.Landscape16x9, background = background),
+            media = listOf(video, photo),
+            layers = listOf(
+                Layer(
+                    "L1",
+                    clips = listOf(
+                        Clip(
+                            "a",
+                            ClipType.Video,
+                            0,
+                            4 * sec,
+                            MediaRef("tram", 0, 4 * sec),
+                            transform = Keyframed(
+                                Transform(fit = background.fitFor(MediaKind.Video)),
+                            ),
+                        ),
+                        Clip(
+                            "photo",
+                            ClipType.Photo,
+                            0,
+                            sec,
+                            MediaRef("photo", 0, sec),
+                            transform = Keyframed(
+                                Transform(fit = background.fitFor(MediaKind.Photo)),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val samples = mapOf("a" to moving)
+        val onBlur = Reframe.apply(
+            project(Background.Blur),
+            AspectRatio.Portrait9x16,
+            Reframe.Follow.Subject,
+            samples,
+            Reframe.DEFAULT_MOTION,
+            null,
+        )
+        val onBlack = Reframe.apply(
+            project(Background.Black),
+            AspectRatio.Portrait9x16,
+            Reframe.Follow.Subject,
+            samples,
+            Reframe.DEFAULT_MOTION,
+            null,
+        )
+        val (_, a) = onBlur.findClip("a")!!
+        assertEquals(2, a.transform.keyframes.size)
+        assertEquals(Fit.Fill, a.transform.value.fit)
+        assertTrue(a.transform.keyframes.all { it.value.fit == Fit.Fill })
+        assertEquals(onBlack.findClip("a")!!.second.transform, a.transform)
+        assertEquals(Background.Blur, onBlur.format.background)
+        assertEquals(Keyframed(Transform()), onBlur.findClip("photo")!!.second.transform)
+        // Fixed and no samples: the whole clip is centred, with no keyframes either.
+        val fixed = Reframe.apply(
+            project(Background.Blur),
+            AspectRatio.Portrait9x16,
+            Reframe.Follow.Fixed,
+            emptyMap(),
+            Reframe.DEFAULT_MOTION,
+            null,
+        )
+        assertEquals(Keyframed(Transform()), fixed.findClip("a")!!.second.transform)
+    }
+
+    @Test
+    fun aFitClipOnAColourBackgroundKeepsItsPlaceThroughApply() {
+        for (background in listOf(Background.Black, Background.White, Background.Yellow)) {
+            val clip = Clip(
+                "a",
+                ClipType.Video,
+                0,
+                sec,
+                MediaRef("tram", 0, sec),
+                transform = Keyframed(Transform(fit = Fit.Fit)),
+            )
+            val project = Project(
+                "p",
+                "p",
+                format = Format(ratio = AspectRatio.Landscape16x9, background = background),
+                media = listOf(video),
+                layers = listOf(Layer("L1", clips = listOf(clip))),
+            )
+            val copy = Reframe.apply(
+                project,
+                AspectRatio.Portrait9x16,
+                Reframe.Follow.Subject,
+                emptyMap(),
+                Reframe.DEFAULT_MOTION,
+                null,
+            )
+            assertEquals(clip.transform, copy.findClip("a")!!.second.transform)
+        }
+    }
+
+    @Test
+    fun followsOnBlurTakesAWholeFitClipToo() {
+        val whole = Clip(
+            "v",
+            ClipType.Video,
+            0,
+            sec,
+            MediaRef("tram", 0, sec),
+            transform = Keyframed(Transform(fit = Fit.Fit)),
+        )
+        assertTrue(Reframe.follows(whole, Background.Blur))
+        assertTrue(Reframe.follows(whole.copy(type = ClipType.Photo), Background.Blur))
+        // A crop and a flip still show the picture whole, placed where it was added.
+        val croppedAndFlipped = whole.copy(
+            transform = Keyframed(
+                Transform(fit = Fit.Fit, cropLeft = 0.1f, cropRight = 0.1f, flipHorizontal = true),
+            ),
+        )
+        assertTrue(Reframe.follows(croppedAndFlipped, Background.Blur))
+        // Scaled, moved or turned: not shown as it was added any more.
+        assertFalse(
+            Reframe.follows(
+                whole.copy(transform = Keyframed(Transform(fit = Fit.Fit, scale = 1.5f))),
+                Background.Blur,
+            ),
+        )
+        assertFalse(
+            Reframe.follows(
+                whole.copy(transform = Keyframed(Transform(fit = Fit.Fit, scale = 0.5f))),
+                Background.Blur,
+            ),
+        )
+        assertFalse(
+            Reframe.follows(
+                whole.copy(transform = Keyframed(Transform(fit = Fit.Fit, x = 0.1f))),
+                Background.Blur,
+            ),
+        )
+        assertFalse(
+            Reframe.follows(
+                whole.copy(transform = Keyframed(Transform(fit = Fit.Fit, y = 0.1f))),
+                Background.Blur,
+            ),
+        )
+        assertFalse(
+            Reframe.follows(
+                whole.copy(transform = Keyframed(Transform(fit = Fit.Fit, rotation = 90f))),
+                Background.Blur,
+            ),
+        )
+        // A transform keyframe, or a mosaic cell: not shown plainly as it was added either.
+        assertFalse(
+            Reframe.follows(
+                whole.copy(
+                    transform = Keyframed(
+                        Transform(fit = Fit.Fit),
+                        listOf(Keyframe(0, Transform(fit = Fit.Fit, x = 0.1f))),
+                    ),
+                ),
+                Background.Blur,
+            ),
+        )
+        assertFalse(Reframe.follows(whole.copy(cell = 1), Background.Blur))
+        // On a colour background the same clip keeps its place with Fit, but follows with Fill.
+        for (background in listOf(Background.Black, Background.White, Background.Yellow)) {
+            assertFalse(Reframe.follows(whole, background))
+            val fill = whole.copy(transform = Keyframed(Transform(fit = Fit.Fill)))
+            assertTrue(Reframe.follows(fill, background))
+        }
+        // A Fill clip follows on Blur too, as before.
+        val fill = whole.copy(transform = Keyframed(Transform(fit = Fit.Fill)))
+        assertTrue(Reframe.follows(fill, Background.Blur))
+    }
+
+    @Test
+    fun onBlurAMovedOrKeyframedFitClipKeepsItsTransformThroughApply() {
+        val whole = Clip(
+            "v",
+            ClipType.Video,
+            0,
+            sec,
+            MediaRef("tram", 0, sec),
+            transform = Keyframed(Transform(fit = Fit.Fit)),
+        )
+        val variants = listOf(
+            whole.copy(transform = Keyframed(Transform(fit = Fit.Fit, scale = 1.5f))),
+            whole.copy(transform = Keyframed(Transform(fit = Fit.Fit, scale = 0.5f))),
+            whole.copy(transform = Keyframed(Transform(fit = Fit.Fit, x = 0.1f))),
+            whole.copy(transform = Keyframed(Transform(fit = Fit.Fit, y = 0.1f))),
+            whole.copy(transform = Keyframed(Transform(fit = Fit.Fit, rotation = 90f))),
+            whole.copy(
+                transform = Keyframed(
+                    Transform(fit = Fit.Fit),
+                    listOf(Keyframe(0, Transform(fit = Fit.Fit, x = 0.1f))),
+                ),
+            ),
+            whole.copy(cell = 1),
+        )
+        for (clip in variants) {
+            val project = Project(
+                "p",
+                "p",
+                format = Format(ratio = AspectRatio.Landscape16x9, background = Background.Blur),
+                media = listOf(video),
+                layers = listOf(Layer("L1", clips = listOf(clip))),
+            )
+            val copy = Reframe.apply(
+                project,
+                AspectRatio.Portrait9x16,
+                Reframe.Follow.Subject,
+                emptyMap(),
+                Reframe.DEFAULT_MOTION,
+                null,
+            )
+            assertEquals(clip.transform, copy.findClip("v")!!.second.transform)
+        }
+    }
+
+    @Test
+    fun followedFindsTheWholeClipOnBlurNotAPictureInPicture() {
+        val whole = Clip(
+            "v",
+            ClipType.Video,
+            0,
+            sec,
+            MediaRef("tram", 0, sec),
+            transform = Keyframed(Transform(fit = Fit.Fit)),
+        )
+        val pip = Clip(
+            "pip",
+            ClipType.Video,
+            0,
+            sec,
+            MediaRef("tram", 0, sec),
+            transform = Keyframed(Transform(scale = 0.4f, x = 0.25f)),
+        )
+        val blur = Project(
+            "p",
+            "p",
+            format = Format(ratio = AspectRatio.Landscape16x9, background = Background.Blur),
+            media = listOf(video),
+            layers = listOf(
+                Layer("L1", clips = listOf(whole)),
+                Layer("L2", clips = listOf(pip)),
+            ),
+        )
+        assertEquals("v", Reframe.followed(blur, 0)?.id)
+        assertNull(Reframe.followed(blur, sec))
+        val black = blur.copy(format = blur.format.copy(background = Background.Black))
+        assertNull(Reframe.followed(black, 0))
+        // Two whole clips on two layers: the upper one.
+        val upper = whole.copy(id = "upper")
+        val twoLayers = blur.copy(
+            layers = listOf(Layer("L1", clips = listOf(whole)), Layer("L2", clips = listOf(upper))),
+        )
+        assertEquals("upper", Reframe.followed(twoLayers, 0)?.id)
     }
 }

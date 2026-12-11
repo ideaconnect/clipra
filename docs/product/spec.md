@@ -163,6 +163,7 @@ Screens: `Reframe`, `Reframe--square-face`.
 
 - Creates a copy of a project in a new ratio (9:16, 1:1, 4:5) with a crop window that follows the subject.
 - Follow: Subject, Face, Fixed. Camera motion from smooth to quick. Keep titles and captions inside the frame.
+- On a Blur project, a video or photo shown whole as it was added (Fit at scale 1, not moved or turned, without transform keyframes, outside a mosaic cell) is cropped and follows like one that covers the frame; in the copy it covers the frame (Fill). A Fit clip the user scaled, moved or turned keeps its place, and so does a Fit clip on a colour background.
 - The crop path can be adjusted later with keyframes.
 
 ## 16. Export
