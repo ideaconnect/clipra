@@ -215,6 +215,7 @@
     <!-- Tablet editor (#69) -->
     <string name="editor_tablet_close">Zamknij projekt</string>
     <string name="editor_tablet_format_line">%1$s · %2$d×%3$d · %4$d kl./s · %5$s · zapis automatyczny</string>
+    <string name="editor_tablet_format_line_short">%1$s · %2$d×%3$d · %4$d kl./s · %5$s</string>
     <string name="editor_tablet_format_chip">%1$s · %2$s</string>
     <string name="editor_tablet_media">Multimedia</string>
     <string name="editor_tablet_import">Importuj</string>
