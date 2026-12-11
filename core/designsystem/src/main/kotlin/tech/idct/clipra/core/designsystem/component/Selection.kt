@@ -179,7 +179,9 @@ fun ChoiceCard(
     ) {
         // With very large fonts (#75) the picture makes way for the words; a compact card (three
         // to a row, #386) does the same from a smaller font, since it has less room to begin with.
-        if (LocalDensity.current.fontScale < if (compact) LARGE_FONT_SCALE_COMPACT else LARGE_FONT_SCALE) {
+        if (LocalDensity.current.fontScale <
+            if (compact) LARGE_FONT_SCALE_COMPACT else LARGE_FONT_SCALE
+        ) {
             leading?.invoke(selected)
         }
         Column(
