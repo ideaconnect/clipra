@@ -125,7 +125,7 @@ internal fun NewProjectRoute(
 }
 
 @Composable
-private fun HomeRoute(
+internal fun HomeRoute(
     actions: HomeActions,
     newProject: NewProjectActions,
     viewModel: HomeViewModel = hiltViewModel(),
