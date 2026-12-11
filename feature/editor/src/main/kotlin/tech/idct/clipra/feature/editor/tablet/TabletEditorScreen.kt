@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,12 +39,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import tech.idct.clipra.core.designsystem.ClipraTheme
@@ -53,6 +56,7 @@ import tech.idct.clipra.core.designsystem.component.NavItem
 import tech.idct.clipra.core.designsystem.component.PrimaryButton
 import tech.idct.clipra.core.designsystem.component.ToolRail
 import tech.idct.clipra.core.designsystem.icon.ClipraIcons
+import tech.idct.clipra.core.designsystem.theme.ClipraDimens
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.Format
 import tech.idct.clipra.core.model.Project
@@ -60,13 +64,15 @@ import tech.idct.clipra.feature.editor.EditorCallbacks
 import tech.idct.clipra.feature.editor.EditorTool
 import tech.idct.clipra.feature.editor.EditorUiState
 import tech.idct.clipra.feature.editor.R
+import tech.idct.clipra.feature.editor.TransportTime
 import tech.idct.clipra.feature.editor.proxyState
 import tech.idct.clipra.feature.editor.textRes
 import tech.idct.clipra.feature.editor.timeline.LayerHeaderActions
 import tech.idct.clipra.feature.editor.timeline.Timeline
+import tech.idct.clipra.feature.editor.timeline.TimelineActions
 import tech.idct.clipra.feature.editor.timeline.TimelineGeometry
 import tech.idct.clipra.feature.editor.timeline.WaveformLoader
-import tech.idct.clipra.feature.editor.timeline.formatTimecode
+import tech.idct.clipra.feature.editor.transportTextStyle
 import tech.idct.clipra.feature.editor.voiceover.VoiceoverPanel
 import kotlin.math.roundToInt
 
@@ -97,6 +103,10 @@ private val railTools = listOf(
  * transport, the inspector of the selected clip (Clip, Color, Audio, Speed and Animate tabs),
  * then the toolbar over the full-width timeline with its layer headers. It shares the phone
  * editor's state, so a window that changes size keeps the selection, playhead and edits.
+ *
+ * In a window narrower than 1200 dp (#354), the rail's place and the inspector take turns beside
+ * the preview: a rail place opens in place of the inspector, the open place tapped again gives
+ * the side back, and tapping a clip brings its inspector.
  */
 @Composable
 fun TabletEditorScreen(
@@ -126,6 +136,9 @@ fun TabletEditorScreen(
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     // The rail's place: the media bin (null) or a feature's library (#70).
     var pane by rememberSaveable { mutableStateOf<EditorTool?>(null) }
+    // In a window narrower than THREE_PANES_MIN_WIDTH, the rail's place and the inspector take
+    // turns beside the preview (#354): true while the inspector has that side.
+    var inspecting by rememberSaveable { mutableStateOf(state.selectedClipId != null) }
     val library = pane?.let(panels.library)
     // The Audio place is the editor's own: the project's sounds, Import and Record (#70).
     val audio = pane == EditorTool.Audio && library == null
@@ -135,23 +148,48 @@ fun TabletEditorScreen(
     var marks by remember { mutableStateOf<List<LongRange>>(emptyList()) }
     LaunchedEffect(place) { marks = emptyList() }
     val selected = state.selectedClipId?.let { project.findClip(it) }
+    // Tapping a clip, on the timeline or in a panel's list, also brings its inspector (#354).
+    val select: (String?) -> Unit = { id ->
+        if (id != null) inspecting = true
+        callbacks.timeline.onSelect(id)
+    }
+    val timelineActions = remember(callbacks.timeline) {
+        val actions = callbacks.timeline
+        TimelineActions(
+            onSeek = actions.onSeek,
+            onZoom = actions.onZoom,
+            onSelect = select,
+            onMove = actions.onMove,
+            onTrim = actions.onTrim,
+            onAddMedia = actions.onAddMedia,
+            onTransition = actions.onTransition,
+            onMoveKeyframe = actions.onMoveKeyframe,
+            onMissing = actions.onMissing,
+        )
+    }
     val scope = PanelScope(
         clipId = selected?.second?.id,
         playheadUs = state.playheadUs,
-        onSelect = { callbacks.timeline.onSelect(it) },
+        onSelect = { select(it) },
         onSeek = { callbacks.timeline.onSeek(it) },
         onOpen = { tool ->
             if (panels.library(tool) != null) pane = tool else callbacks.onTool(tool)
         },
         onMarks = { marks = it },
     )
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(colors.background)
             .safeDrawingPadding()
             .testTag("screen:TabletEditor"),
     ) {
+        // Below Material's large width class, one pane beside the preview: the rail's place
+        // (always while recording a voiceover) or the inspector (#354).
+        val turns = maxWidth < THREE_PANES_MIN_WIDTH.dp
+        val voiceover = state.voiceover
+        val showPlace = !fullscreen && (!turns || wide || voiceover != null || !inspecting)
+        val showInspector = !fullscreen && !wide && (!turns || !showPlace)
         Column(modifier = Modifier.fillMaxSize()) {
             Header(project, state, callbacks)
             Row(modifier = Modifier.weight(MAIN_WEIGHT).fillMaxWidth()) {
@@ -170,26 +208,34 @@ fun TabletEditorScreen(
                             ClipraIcons.Captions,
                         ),
                     )
+                    // Edit by text belongs to Captions, as on TabletTranscript.
+                    val open = place?.let {
+                        val shown = if (it == EditorTool.Transcript) EditorTool.Captions else it
+                        railTools.indexOf(shown) + 1
+                    } ?: 0
                     ToolRail(
                         items = rail,
-                        // Edit by text belongs to Captions, as on TabletTranscript.
-                        selectedIndex = place?.let {
-                            val shown = if (it == EditorTool.Transcript) EditorTool.Captions else it
-                            railTools.indexOf(shown) + 1
-                        } ?: 0,
+                        // While the inspector has the side, no place is open.
+                        selectedIndex = if (showPlace) open else -1,
                         onSelect = { index ->
                             val tool = railTools.getOrNull(index - 1)
                             when {
-                                tool == null -> pane = null
+                                tool != null && tool != EditorTool.Audio &&
+                                    panels.library(tool) == null -> callbacks.onTool(tool)
 
-                                tool == EditorTool.Audio || panels.library(tool) != null ->
+                                // The open place again gives the side back to the inspector.
+                                turns && showPlace && !wide && index == open -> inspecting = true
+
+                                else -> {
                                     pane = tool
-
-                                else -> callbacks.onTool(tool)
+                                    inspecting = false
+                                }
                             }
                         },
                         modifier = Modifier.edge(colors.borderSubtle, end = true),
                     )
+                }
+                if (showPlace) {
                     val width = if (wide) {
                         Modifier.weight(WIDE_WEIGHT)
                     } else {
@@ -198,7 +244,6 @@ fun TabletEditorScreen(
                     val left = width
                         .fillMaxHeight()
                         .edge(colors.borderSubtle, end = true)
-                    val voiceover = state.voiceover
                     if (voiceover != null) {
                         // Recording a voiceover (#41) takes the left pane, as on TabletAudio.
                         VoiceoverPanel(voiceover, callbacks.voiceover, left)
@@ -208,7 +253,7 @@ fun TabletEditorScreen(
                         AudioLibrary(
                             project = project,
                             selectedClipId = state.selectedClipId,
-                            onSelect = { callbacks.timeline.onSelect(it) },
+                            onSelect = { select(it) },
                             onImport = callbacks.onPickAudio,
                             onRecord = callbacks.onVoiceover,
                             modifier = left,
@@ -236,7 +281,7 @@ fun TabletEditorScreen(
                         .weight(1f)
                         .fillMaxHeight(),
                 )
-                if (!fullscreen && !wide) {
+                if (showInspector) {
                     val right = Modifier
                         .width(INSPECTOR_WIDTH.dp)
                         .fillMaxHeight()
@@ -272,7 +317,10 @@ fun TabletEditorScreen(
                         selected = selected?.second,
                         callbacks = callbacks,
                         actions = actions,
-                        onSpeed = { tab = InspectorTab.Speed },
+                        onSpeed = {
+                            tab = InspectorTab.Speed
+                            inspecting = true
+                        },
                     )
                     Timeline(
                         project = project,
@@ -281,7 +329,7 @@ fun TabletEditorScreen(
                         dpPerSecond = state.dpPerSecond * TABLET_SCALE,
                         selectedClipId = state.selectedClipId,
                         missingMedia = state.missingMedia,
-                        actions = callbacks.timeline,
+                        actions = timelineActions,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -429,10 +477,11 @@ private fun PreviewPane(
     modifier: Modifier,
 ) {
     val colors = ClipraTheme.colors
-    val type = ClipraTheme.typography
     var shownWidth by remember { mutableIntStateOf(0) }
     Column(
-        modifier = modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp),
+        modifier = modifier
+            .padding(start = 24.dp, end = 24.dp, top = 12.dp)
+            .testTag("preview-pane"),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -460,25 +509,11 @@ private fun PreviewPane(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp),
+                .height(48.dp)
+                .testTag("transport"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = formatTimecode(state.playheadUs),
-                    style = type.meta.copy(fontSize = type.chip.fontSize),
-                    color = colors.textPrimary,
-                    modifier = Modifier.testTag("timecode"),
-                )
-                Text(
-                    text = "/ " + formatTimecode(project.durationUs),
-                    style = type.meta.copy(fontSize = type.chip.fontSize),
-                    color = colors.textTertiary,
-                )
-            }
+            TransportTime(state.playheadUs, project.durationUs, Modifier.weight(1f))
             IconAction(
                 icon = ClipraIcons.SkipBack,
                 contentDescription = stringResource(R.string.editor_previous_frame),
@@ -492,10 +527,9 @@ private fun PreviewPane(
                 onClick = { callbacks.onStepFrame(true) },
                 modifier = Modifier.testTag("next-frame"),
             )
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
+                contentAlignment = Alignment.CenterEnd,
             ) {
                 // How big the preview is against the output: "Fit · 14%".
                 val percent = if (shownWidth > 0) {
@@ -504,31 +538,47 @@ private fun PreviewPane(
                 } else {
                     null
                 }
-                if (percent != null) {
-                    Text(
-                        text = stringResource(R.string.editor_tablet_fit, percent),
-                        style = type.meta.copy(fontSize = type.chip.fontSize),
-                        color = colors.textPrimary,
-                        modifier = Modifier
-                            .clip(ClipraTheme.shapes.button)
-                            .background(colors.surface)
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                            .testTag("fit"),
+                val fit = percent?.let { stringResource(R.string.editor_tablet_fit, it) }
+                val style = transportTextStyle()
+                val measurer = rememberTextMeasurer()
+                val density = LocalDensity.current
+                // The readout gives way, whole, when Full screen leaves it no room (#354).
+                val fits = fit != null && with(density) {
+                    val text = measurer.measure(fit, style, softWrap = false, maxLines = 1).size
+                    val padding = FIT_PADDING_H.dp.roundToPx() * 2
+                    text.width + padding + ClipraDimens.TouchTarget.roundToPx() <=
+                        constraints.maxWidth &&
+                        text.height + FIT_PADDING_V.dp.roundToPx() * 2 <= constraints.maxHeight
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (fit != null && fits) {
+                        Text(
+                            text = fit,
+                            style = style,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .clip(ClipraTheme.shapes.button)
+                                .background(colors.surface)
+                                .padding(horizontal = FIT_PADDING_H.dp, vertical = FIT_PADDING_V.dp)
+                                .testTag("fit"),
+                        )
+                    }
+                    IconAction(
+                        icon = ClipraIcons.Reframe,
+                        contentDescription = stringResource(
+                            if (fullscreen) {
+                                R.string.editor_tablet_exit_fullscreen
+                            } else {
+                                R.string.editor_tablet_fullscreen
+                            },
+                        ),
+                        onClick = { onFullscreen(!fullscreen) },
+                        tint = if (fullscreen) colors.accent else colors.textPrimary,
+                        modifier = Modifier.testTag("fullscreen"),
                     )
                 }
-                IconAction(
-                    icon = ClipraIcons.Reframe,
-                    contentDescription = stringResource(
-                        if (fullscreen) {
-                            R.string.editor_tablet_exit_fullscreen
-                        } else {
-                            R.string.editor_tablet_fullscreen
-                        },
-                    ),
-                    onClick = { onFullscreen(!fullscreen) },
-                    tint = if (fullscreen) colors.accent else colors.textPrimary,
-                    modifier = Modifier.testTag("fullscreen"),
-                )
             }
         }
     }
@@ -601,6 +651,17 @@ private const val BIN_WIDTH = 300
 /** A wide library against the preview's 1, as TabletTranscript's text beside its preview. */
 private const val WIDE_WEIGHT = 1.05f
 private const val INSPECTOR_WIDTH = 320
+
+/**
+ * Material's large width class (1200 dp). Narrower windows are its expanded class, for which
+ * Material recommends two panes, so the rail's place and the inspector take turns beside the
+ * preview (#354): with both, an 840 dp window left the preview 100 dp.
+ */
+private const val THREE_PANES_MIN_WIDTH = 1200
+
+/** The Fit readout's padding, sideways and up and down, in dp. */
+private const val FIT_PADDING_H = 12
+private const val FIT_PADDING_V = 10
 
 /** The tablet timeline is 48 dp a second where the phone's is 32. */
 private const val TABLET_SCALE =

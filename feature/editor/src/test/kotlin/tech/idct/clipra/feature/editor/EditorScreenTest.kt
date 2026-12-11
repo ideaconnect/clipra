@@ -2,9 +2,12 @@ package tech.idct.clipra.feature.editor
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -19,6 +22,7 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
@@ -54,6 +58,7 @@ import tech.idct.clipra.core.model.edit.MIN_CLIP_US
 import tech.idct.clipra.feature.editor.timeline.TimelineActions
 import tech.idct.clipra.feature.editor.voiceover.VoiceoverActions
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** The phone editor with the design's layer stack (design/screens/phone/Editor.png). */
@@ -925,5 +930,74 @@ class EditorScreenTest {
         assertEquals(listOf("Add", "Paste", "Audio"), toolLabels("main-tools").take(3))
         compose.onNodeWithText("Paste").performClick()
         assertEquals(listOf("copy", "cut", "paste", "paste"), calls)
+    }
+
+    /**
+     * The transport on a narrow phone and with large fonts (#354): no text broken or cut, the
+     * timecode always shown, nothing over anything else, and Play in the middle.
+     */
+    @Test
+    fun theTransportFitsNarrowPhones() {
+        Locale.setDefault(Locale.US)
+        assertEquals(emptyList<String>(), transportAtEachSize())
+    }
+
+    @Test
+    @Config(qualifiers = "pl-w390dp-h844dp-xhdpi")
+    fun theTransportFitsNarrowPhonesInPolish() {
+        Locale.setDefault(Locale.forLanguageTag("pl-PL"))
+        assertEquals(emptyList<String>(), transportAtEachSize())
+    }
+
+    /** What is wrong with the transport at 360 and 390 dp, each at 100, 130 and 200%. */
+    private fun transportAtEachSize(): List<String> {
+        var width by mutableStateOf(390.dp)
+        var fontScale by mutableFloatStateOf(1f)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                ClipraTheme {
+                    Box(modifier = Modifier.width(width).fillMaxHeight()) {
+                        EditorScreen(
+                            state = EditorUiState(
+                                project = project,
+                                loaded = true,
+                                selectedClipId = "sunset",
+                                playheadUs = 7_120_000,
+                            ),
+                            playing = false,
+                            callbacks = noop,
+                            preview = {},
+                        )
+                    }
+                }
+            }
+        }
+        val rows = listOf(360, 390).flatMap { dp -> listOf(1f, 1.3f, 2f).map { dp to it } }
+        return rows.flatMap { (dp, scale) ->
+            width = dp.dp
+            fontScale = scale
+            compose.waitForIdle()
+            val problems = compose.transportProblems(
+                within = "transport",
+                fullSize = mapOf(
+                    "play" to 44.dp,
+                    "undo" to 48.dp,
+                    "redo" to 48.dp,
+                    "keyframe" to 48.dp,
+                ),
+            )
+            val row = compose.onNodeWithTag("transport").getUnclippedBoundsInRoot()
+            val play = compose.onNodeWithTag("play").getUnclippedBoundsInRoot()
+            val off = (play.left + play.right - row.left - row.right) / 2
+            val centred = if (abs(off.value) >
+                0.5f
+            ) {
+                listOf("play $off off the middle")
+            } else {
+                listOf()
+            }
+            (problems + centred).map { "$dp dp at ${(scale * 100).roundToInt()}%: $it" }
+        }
     }
 }
