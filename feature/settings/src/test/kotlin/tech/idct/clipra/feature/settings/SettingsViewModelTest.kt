@@ -6,8 +6,8 @@ import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.os.LocaleListCompat
@@ -165,7 +165,7 @@ class SettingsViewModelTest {
         compose.waitForIdle()
         shown = true
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("English").fetchSemanticsNodes().isNotEmpty()
+            runCatching { compose.onNodeWithText("English").assertIsSelected() }.isSuccess
         }
     }
 
