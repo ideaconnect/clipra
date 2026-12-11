@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -406,7 +407,8 @@ fun ToolStrip(
             horizontalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             tools.forEach { tool ->
-                ToolButton(item = tool, onClick = { onTool(tool) })
+                // Labels keep 2 dp clear of their sides, so neighbours never touch (#388).
+                ToolButton(item = tool, onClick = { onTool(tool) }, labelInset = 2.dp)
             }
         }
     }
@@ -420,6 +422,7 @@ private fun ToolButton(
     iconTint: Color = ClipraTheme.colors.textPrimary,
     labelColor: Color = ClipraTheme.colors.textSecondaryAlt,
     clickable: Boolean = true,
+    labelInset: Dp = 0.dp,
 ) {
     val click = if (clickable) {
         Modifier
@@ -436,12 +439,15 @@ private fun ToolButton(
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
     ) {
         ClipraIcon(icon = item.icon, contentDescription = null, tint = iconTint)
-        Text(
+        // Longer labels (and longer translations) shrink to fit rather than being cut (#388).
+        val style = ClipraTheme.typography.toolLabel
+        BasicText(
             text = item.label,
-            style = ClipraTheme.typography.toolLabel,
-            color = labelColor,
+            style = style.copy(color = labelColor),
+            modifier = Modifier.padding(horizontal = labelInset),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            autoSize = ShrinkToFit(max = style.fontSize, min = 8.dp),
         )
     }
 }

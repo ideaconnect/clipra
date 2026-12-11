@@ -13,8 +13,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -33,6 +35,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -1008,6 +1011,71 @@ class EditorScreenTest {
                 listOf()
             }
             (problems + centred).map { "$dp dp at ${(scale * 100).roundToInt()}%: $it" }
+        }
+    }
+
+    /**
+     * The tool strips' labels stay whole at 360 dp, at 100, 115 and 130% (#388): the main tools
+     * with nothing selected, and the clip tools of a video and of a sound. Each label also keeps
+     * 2 dp clear of its 60 dp tool's sides, so that neighbours never touch.
+     */
+    @Test
+    fun theToolStripsFitANarrowPhone() {
+        Locale.setDefault(Locale.US)
+        assertEquals(emptyList<String>(), stripsAtEachSize())
+    }
+
+    @Test
+    @Config(qualifiers = "pl-w390dp-h844dp-xhdpi")
+    fun theToolStripsFitANarrowPhoneInPolish() {
+        Locale.setDefault(Locale.forLanguageTag("pl-PL"))
+        assertEquals(emptyList<String>(), stripsAtEachSize())
+    }
+
+    /** The cut labels of the strip shown, for each selection and font scale, one line each. */
+    private fun stripsAtEachSize(): List<String> {
+        var selected by mutableStateOf<String?>(null)
+        var fontScale by mutableFloatStateOf(1f)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                ClipraTheme {
+                    Box(modifier = Modifier.width(360.dp).fillMaxHeight()) {
+                        EditorScreen(
+                            state = EditorUiState(
+                                project = project,
+                                loaded = true,
+                                selectedClipId = selected,
+                                playheadUs = 7_120_000,
+                            ),
+                            playing = false,
+                            callbacks = noop,
+                            preview = {},
+                        )
+                    }
+                }
+            }
+        }
+        return listOf(null, "sunset", "guitar").flatMap { clip ->
+            listOf(1f, 1.15f, 1.3f).flatMap { scale ->
+                selected = clip
+                fontScale = scale
+                compose.waitForIdle()
+                val strip = if (clip == null) "main-tools" else "clip-tools"
+                val row = "${clip ?: "nothing"} at ${(scale * 100).roundToInt()}%"
+                val density = compose.density.density
+                val wide = compose.onAllNodes(
+                    SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult) and
+                        hasAnyAncestor(hasTestTag(strip)),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes().flatMap { node ->
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+                    layouts
+                }.filter { (it.getLineRight(0) - it.getLineLeft(0)) / density > 56.5f }
+                    .map { "$row: ${it.layoutInput.text.text} wider than 56 dp" }
+                compose.textsCut(within = strip).map { "$row: $it" } + wide
+            }
         }
     }
 }
