@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,7 +38,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import tech.idct.clipra.core.designsystem.ClipraTheme
@@ -439,22 +439,31 @@ private fun BlendPicker(blend: BlendMode, onBlend: (BlendMode) -> Unit, modifier
                     color = colors.textSecondary,
                     maxLines = 1,
                 )
-                // The mode takes the room between the label and the arrow, and a longer name
+                // The mode sits by the arrow and has the room up to the label: a longer name
                 // shrinks to fit it rather than being cut (#388).
-                BasicText(
-                    text = blendLabel(blend),
-                    style = type.chip.copy(
-                        color = colors.textPrimary,
-                        textAlign = TextAlign.End,
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    autoSize = ShrinkToFit(max = type.chip.fontSize, min = 9.dp),
+                Row(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(start = 6.dp),
-                )
-                ClipraIcon(icon = ClipraIcons.ChevronDown, contentDescription = null, size = 16.dp)
+                        .fillMaxHeight(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicText(
+                        text = blendLabel(blend),
+                        style = type.chip.copy(color = colors.textPrimary),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        autoSize = ShrinkToFit(max = type.chip.fontSize, min = 9.dp),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(start = 6.dp),
+                    )
+                    ClipraIcon(
+                        icon = ClipraIcons.ChevronDown,
+                        contentDescription = null,
+                        size = 16.dp,
+                    )
+                }
             }
         }
         DropdownMenu(

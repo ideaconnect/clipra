@@ -407,7 +407,8 @@ fun ToolStrip(
             horizontalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             tools.forEach { tool ->
-                ToolButton(item = tool, onClick = { onTool(tool) })
+                // Labels keep 2 dp clear of their sides, so neighbours never touch (#388).
+                ToolButton(item = tool, onClick = { onTool(tool) }, labelInset = 2.dp)
             }
         }
     }
@@ -421,6 +422,7 @@ private fun ToolButton(
     iconTint: Color = ClipraTheme.colors.textPrimary,
     labelColor: Color = ClipraTheme.colors.textSecondaryAlt,
     clickable: Boolean = true,
+    labelInset: Dp = 0.dp,
 ) {
     val click = if (clickable) {
         Modifier
@@ -437,13 +439,12 @@ private fun ToolButton(
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
     ) {
         ClipraIcon(icon = item.icon, contentDescription = null, tint = iconTint)
-        // Longer labels (and longer translations) shrink to fit rather than being cut (#388),
-        // and keep clear of the button's sides, so neighbours in a strip never touch.
+        // Longer labels (and longer translations) shrink to fit rather than being cut (#388).
         val style = ClipraTheme.typography.toolLabel
         BasicText(
             text = item.label,
             style = style.copy(color = labelColor),
-            modifier = Modifier.padding(horizontal = 2.dp),
+            modifier = Modifier.padding(horizontal = labelInset),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             autoSize = ShrinkToFit(max = style.fontSize, min = 8.dp),
