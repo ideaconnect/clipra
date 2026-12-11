@@ -172,7 +172,12 @@ fun TabletEditorScreen(
         onSelect = { select(it) },
         onSeek = { callbacks.timeline.onSeek(it) },
         onOpen = { tool ->
-            if (panels.library(tool) != null) pane = tool else callbacks.onTool(tool)
+            if (panels.library(tool) != null) {
+                pane = tool
+                inspecting = false
+            } else {
+                callbacks.onTool(tool)
+            }
         },
         onMarks = { marks = it },
     )
