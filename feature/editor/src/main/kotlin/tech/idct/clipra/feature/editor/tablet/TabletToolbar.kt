@@ -43,7 +43,8 @@ import kotlin.math.ln
 /**
  * The tablet toolbar (TabletEditor board, #69): the clip tools as labelled buttons, Snap and
  * Ripple, and the timeline zoom. Clip tools are off until a clip is selected, and Paste (#340)
- * until a clip is copied.
+ * until a clip is copied. The tools scroll when they don't fit the window; Snap, Ripple and the
+ * zoom stay in view (#357).
  */
 @Composable
 internal fun TabletToolbar(
@@ -121,28 +122,28 @@ internal fun TabletToolbar(
                 true,
                 callbacks.onAddAdjustment,
             )
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 8.dp)
-                    .width(1.dp)
-                    .height(24.dp)
-                    .background(colors.border),
-            )
-            TogglePill(
-                label = R.string.editor_tablet_snap,
-                icon = ClipraIcons.Snap,
-                on = state.snap,
-                onToggle = actions.onSnap,
-                tag = "snap",
-            )
-            TogglePill(
-                label = R.string.editor_tablet_ripple,
-                icon = ClipraIcons.Ripple,
-                on = state.ripple,
-                onToggle = actions.onRipple,
-                tag = "ripple",
-            )
         }
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 8.dp)
+                .width(1.dp)
+                .height(24.dp)
+                .background(colors.border),
+        )
+        TogglePill(
+            label = R.string.editor_tablet_snap,
+            icon = ClipraIcons.Snap,
+            on = state.snap,
+            onToggle = actions.onSnap,
+            tag = "snap",
+        )
+        TogglePill(
+            label = R.string.editor_tablet_ripple,
+            icon = ClipraIcons.Ripple,
+            on = state.ripple,
+            onToggle = actions.onRipple,
+            tag = "ripple",
+        )
         Zoom(state.dpPerSecond, callbacks.timeline.onZoom)
     }
 }

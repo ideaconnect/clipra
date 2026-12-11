@@ -220,8 +220,7 @@ class TabletEditorScreenTest {
 
         compose.onNodeWithTag("bin:tram.mp4").performClick()
         compose.onNodeWithTag("tool:Stabilize").performClick()
-        // The toolbar scrolls: Copy, Cut and Paste (#340) push Snap past its right edge.
-        compose.onNodeWithTag("snap").performScrollTo().performClick()
+        compose.onNodeWithTag("snap").performClick()
         compose.onNodeWithTag("previous-frame").assertContentDescriptionEquals("Previous frame")
             .performClick()
         compose.onNodeWithTag("next-frame").assertContentDescriptionEquals("Next frame")
