@@ -19,6 +19,8 @@ class ClipraApplication :
 
     override fun onCreate() {
         super.onCreate()
+        // Before the first activity starts AppCompat's language sync (#367).
+        keepTheSystemsLanguageChoice(this)
         // Restores Clipra Pro on every start, and revokes it after a refund.
         proStore.start()
     }
