@@ -484,6 +484,68 @@ class TabletEditorScreenTest {
     }
 
     /**
+     * At 115% and 130% font no text of the screen is cut, on each inspector tab of a video and of a
+     * sound, below and above 1200 dp (#388). File names and the clips' own words are the user's
+     * and may be shortened; the header has its own test (#379).
+     */
+    @Test
+    fun noTextIsCutAtLargerFonts() {
+        Locale.setDefault(Locale.US)
+        assertEquals(emptyList<String>(), textsCutAtLargerFonts())
+    }
+
+    @Test
+    @Config(qualifiers = "pl-w1280dp-h800dp-land-mdpi")
+    fun noTextIsCutAtLargerFontsInPolish() {
+        Locale.setDefault(Locale.forLanguageTag("pl-PL"))
+        assertEquals(emptyList<String>(), textsCutAtLargerFonts())
+    }
+
+    /** The cut texts of each inspector tab, at each width and font scale, one line each. */
+    private fun textsCutAtLargerFonts(): List<String> {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                ClipraTheme {
+                    Box(modifier = Modifier.width(width).fillMaxHeight()) {
+                        TabletEditorScreen(
+                            state = state,
+                            playing = false,
+                            callbacks = callbacks,
+                            actions = actions,
+                            preview = {},
+                        )
+                    }
+                }
+            }
+        }
+        val users = project.media.map { it.displayName } +
+            project.layers.flatMap { it.clips }.mapNotNull { it.text?.text }
+        val tabs = isSelectable() and hasAnyAncestor(hasTestTag("inspector-tabs"))
+        return listOf("sunset", "guitar").flatMap { clip ->
+            listOf(840, 1199, 1280).flatMap { dp ->
+                listOf(1.15f, 1.3f).flatMap { scale ->
+                    state = state.copy(selectedClipId = clip)
+                    width = dp.dp
+                    fontScale = scale
+                    compose.waitForIdle()
+                    val count =
+                        compose.onAllNodes(tabs, useUnmergedTree = true).fetchSemanticsNodes().size
+                    (0 until count).flatMap { tab ->
+                        compose.onAllNodes(tabs, useUnmergedTree = true)[tab].performClick()
+                        compose.waitForIdle()
+                        val row = "$clip, tab ${tab + 1}, $dp dp at ${(scale * 100).roundToInt()}%"
+                        val header = compose.textsCut(within = "header")
+                        compose.textsCut()
+                            .filterNot { it in users || it in header }
+                            .map { "$row: $it" }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * Below 1200 dp the rail's place and the inspector take turns beside the preview (#354): a
      * place opens in place of the inspector and stays while media is added, the open place gives
      * the side back, and tapping a clip or Speed brings the inspector.

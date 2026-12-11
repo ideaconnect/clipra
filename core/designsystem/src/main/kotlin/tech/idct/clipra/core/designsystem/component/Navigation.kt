@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -436,12 +437,16 @@ private fun ToolButton(
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
     ) {
         ClipraIcon(icon = item.icon, contentDescription = null, tint = iconTint)
-        Text(
+        // Longer labels (and longer translations) shrink to fit rather than being cut (#388),
+        // and keep clear of the button's sides, so neighbours in a strip never touch.
+        val style = ClipraTheme.typography.toolLabel
+        BasicText(
             text = item.label,
-            style = ClipraTheme.typography.toolLabel,
-            color = labelColor,
+            style = style.copy(color = labelColor),
+            modifier = Modifier.padding(horizontal = 2.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            autoSize = ShrinkToFit(max = style.fontSize, min = 8.dp),
         )
     }
 }

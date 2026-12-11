@@ -1010,4 +1010,57 @@ class EditorScreenTest {
             (problems + centred).map { "$dp dp at ${(scale * 100).roundToInt()}%: $it" }
         }
     }
+
+    /**
+     * The tool strips' labels stay whole at 360 dp, at 100, 115 and 130% (#388): the main tools
+     * with nothing selected, and the clip tools of a video and of a sound.
+     */
+    @Test
+    fun theToolStripsFitANarrowPhone() {
+        Locale.setDefault(Locale.US)
+        assertEquals(emptyList<String>(), stripsAtEachSize())
+    }
+
+    @Test
+    @Config(qualifiers = "pl-w390dp-h844dp-xhdpi")
+    fun theToolStripsFitANarrowPhoneInPolish() {
+        Locale.setDefault(Locale.forLanguageTag("pl-PL"))
+        assertEquals(emptyList<String>(), stripsAtEachSize())
+    }
+
+    /** The cut labels of the strip shown, for each selection and font scale, one line each. */
+    private fun stripsAtEachSize(): List<String> {
+        var selected by mutableStateOf<String?>(null)
+        var fontScale by mutableFloatStateOf(1f)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                ClipraTheme {
+                    Box(modifier = Modifier.width(360.dp).fillMaxHeight()) {
+                        EditorScreen(
+                            state = EditorUiState(
+                                project = project,
+                                loaded = true,
+                                selectedClipId = selected,
+                                playheadUs = 7_120_000,
+                            ),
+                            playing = false,
+                            callbacks = noop,
+                            preview = {},
+                        )
+                    }
+                }
+            }
+        }
+        return listOf(null, "sunset", "guitar").flatMap { clip ->
+            listOf(1f, 1.15f, 1.3f).flatMap { scale ->
+                selected = clip
+                fontScale = scale
+                compose.waitForIdle()
+                val strip = if (clip == null) "main-tools" else "clip-tools"
+                compose.textsCut(within = strip)
+                    .map { "${clip ?: "nothing"} at ${(scale * 100).roundToInt()}%: $it" }
+            }
+        }
+    }
 }

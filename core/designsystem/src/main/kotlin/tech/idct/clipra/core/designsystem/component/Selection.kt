@@ -109,15 +109,13 @@ fun SegmentedControl(
                 verticalArrangement = Arrangement.Center,
             ) {
                 val labelStyle = if (monospace) type.metaStrong else type.bodyStrong
-                // Long labels (and longer translations) shrink to fit rather than being cut.
+                // Long labels (and longer translations) shrink to fit rather than being cut, at
+                // larger fonts too (#388).
                 BasicText(
                     text = segment.label,
                     style = labelStyle.copy(color = content, textAlign = TextAlign.Center),
                     maxLines = 1,
-                    autoSize = TextAutoSize.StepBased(
-                        minFontSize = 11.sp,
-                        maxFontSize = labelStyle.fontSize,
-                    ),
+                    autoSize = ShrinkToFit(max = labelStyle.fontSize, min = 11.dp),
                 )
                 if (segment.detail != null) {
                     Text(
@@ -408,13 +406,14 @@ fun LabelledSlider(
     val colors = ClipraTheme.colors
     val type = ClipraTheme.typography
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text(
+        // A label longer than its box shrinks to fit rather than breaking a word (#388).
+        BasicText(
             text = label,
-            style = type.body,
-            color = colors.textSecondaryAlt,
+            style = type.body.copy(color = colors.textSecondaryAlt),
             modifier = Modifier.width(labelWidth),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+            autoSize = ShrinkToFit(max = type.body.fontSize, min = 11.dp),
         )
         Slider(
             value = value,
