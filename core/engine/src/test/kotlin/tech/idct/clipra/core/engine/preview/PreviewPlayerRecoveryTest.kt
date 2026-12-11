@@ -3,7 +3,9 @@ package tech.idct.clipra.core.engine.preview
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import androidx.annotation.OptIn
@@ -36,6 +38,8 @@ import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
 import java.io.File
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * A preview whose player fails comes back on a new player (#348): a CompositionPlayer that
@@ -260,6 +264,61 @@ class PreviewPlayerRecoveryTest {
         // The first player, the edit's, and three new ones for the edit's failures.
         assertEquals("Players built", 5, built.size)
         assertEquals(listOf(2_000L) + List(4) { 2_500L }, failures.map { it.positionMs })
+    }
+
+    /**
+     * A failed player whose release times out reports one more error, ERROR_CODE_TIMEOUT, to the
+     * listeners it still has, right before it lets them go (Media3's `CompositionPlayer
+     * .handleRelease`). That error is not the preview's: the replaced player has lost the
+     * preview's listener by then, so nothing is logged or rebuilt for it.
+     */
+    @Test
+    fun aReleaseThatTimesOutIsNotTakenForAnotherFailure() {
+        val releaseTimedOut = CountDownLatch(1)
+        val firstPlayersErrors = mutableListOf<Int>()
+        val first = built.first()
+        first.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                firstPlayersErrors += error.errorCode
+                if (firstPlayersErrors.size > 1) {
+                    releaseTimedOut.countDown()
+                    return
+                }
+                // Holds the player's playback thread until its release has timed out. The
+                // release's timeout runs on SystemClock, which Robolectric moves only when told
+                // to, and the main thread is inside the release, so this thread moves it on.
+                val thread = first.mediaField("playbackThread") as HandlerThread
+                Handler(thread.looper).post {
+                    val end = System.currentTimeMillis() + TIMEOUT_MS
+                    while (!releaseTimedOut.await(20, TimeUnit.MILLISECONDS)) {
+                        if (System.currentTimeMillis() > end) break
+                        SystemClock.sleep(100)
+                    }
+                }
+            }
+        })
+
+        try {
+            preview.setProject(project, 2_000_000)
+            preview.play()
+            runUntil("the preview gave up") { ended == 1 }
+            settle()
+        } finally {
+            releaseTimedOut.countDown()
+        }
+
+        // The test's own listener heard the release time out: the case this test is about.
+        assertEquals(
+            "Errors of the first player",
+            PlaybackException.ERROR_CODE_TIMEOUT,
+            firstPlayersErrors.getOrNull(1),
+        )
+        val logs = ShadowLog.getLogsForTag("PreviewPlayer").map { it.msg }
+        assertTrue("Logged: $logs", logs.none { it.contains("ERROR_CODE_TIMEOUT") })
+        val failed = logs.count { it.startsWith("The preview's player failed") }
+        assertEquals("Failures logged: $logs", 4, failed)
+        assertEquals("Players built", 4, built.size)
+        assertEquals("Ends", 1, ended)
     }
 
     /**
