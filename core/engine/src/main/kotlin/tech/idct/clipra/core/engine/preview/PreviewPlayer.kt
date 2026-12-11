@@ -4,8 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import androidx.annotation.OptIn
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.Size
@@ -40,18 +43,46 @@ import kotlin.math.roundToInt
  * The editor's preview (#14): the project's composition, built by the same layer compositor as
  * the export, at preview size from proxies, played by Media3's CompositionPlayer. Use it on the
  * main thread. [listener] hears of every canvas the compositor draws, for measurements (#243).
+ *
+ * A player that fails stays failed, even with a new composition, so the preview then builds a
+ * new one at the same position, playing if it was (#348). After [PreviewRetries]' limit it gives
+ * up: the last frame stays, playback stops and [onEnded] is called. The next [setProject] (an
+ * edit) tries again.
  */
 @OptIn(UnstableApi::class, ExperimentalApi::class)
-class PreviewPlayer(
+class PreviewPlayer internal constructor(
     private val context: Context,
     cache: MediaCache,
-    private val listener: LayerCompositor.Listener? = null,
+    private val listener: LayerCompositor.Listener?,
+    /** Builds each player; tests count the builds and listen to each player. */
+    private val newPlayer: () -> CompositionPlayer,
+    /** The device's uptime in milliseconds, for [retries]. */
+    private val uptimeMs: () -> Long,
 ) {
-    // The replayable cache keeps the last frame, so a gesture redraws it through the compositor
-    // without a seek.
-    private val player = CompositionPlayer.Builder(context)
-        .experimentalSetEnableReplayableCache(true)
-        .build()
+    constructor(
+        context: Context,
+        cache: MediaCache,
+        listener: LayerCompositor.Listener? = null,
+    ) : this(context, cache, listener, { compositionPlayer(context) }, SystemClock::uptimeMillis)
+
+    private val main = Handler(Looper.getMainLooper())
+
+    // Declared before the first player is built, since that adds it.
+    private val events = object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) onEnded?.invoke()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            Log.w(TAG, "The preview's player failed: ${error.errorCodeName}", error)
+            // Never release a player inside its own callback.
+            main.post { recover() }
+        }
+    }
+
+    /** The player; a new one takes the place of one that failed. */
+    private var player = buildPlayer()
+    private val retries = PreviewRetries()
     private val media = CachingResolver(ProjectMediaResolver(context, cache, false, IMAGE_SIDE))
 
     /** CompositionPlayer can't seek or play before it has a composition. */
@@ -65,25 +96,22 @@ class PreviewPlayer(
 
     /** The project of the last [setProject], to rebuild with once its canvas clip is made. */
     private var project: Project? = null
-    private val main = Handler(Looper.getMainLooper())
 
-    /** Called when playback reaches the end. */
+    /** Called when playback reaches the end, or when the preview gives up after errors. */
     var onEnded: (() -> Unit)? = null
-
-    init {
-        player.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) onEnded?.invoke()
-            }
-        })
-    }
 
     val positionUs: Long get() = player.currentPosition * 1_000
 
     val isPlaying: Boolean get() = player.playWhenReady
 
-    /** Rebuilds the composition after an edit and returns to [positionUs]. */
+    /**
+     * Rebuilds the composition after an edit and returns to [positionUs]. A player that failed
+     * is replaced first, without asking [retries]: an edit is the user's own retry.
+     */
     fun setProject(project: Project, positionUs: Long) {
+        val playing = player.playWhenReady
+        val replaced = player.playerError != null
+        if (replaced) replacePlayer()
         this.project = project
         val size = previewSize(project.format)
         val timeline = ProjectRender.timeline(project, media, size.width, size.height)
@@ -102,7 +130,42 @@ class PreviewPlayer(
         hasComposition = true
         player.seekTo(positionUs / 1_000)
         player.prepare()
+        // The failed player was playing: so is the new one, as a kept player would be.
+        if (replaced && playing) player.playWhenReady = true
     }
+
+    /**
+     * After a player error (posted, so never inside the player's own callback): a new player at
+     * the failed one's position, playing if it was, while [retries] allows; otherwise the last
+     * frame stays and the screen hears of the end, so its Play button works again.
+     */
+    private fun recover() {
+        val project = project
+        if (released || project == null || player.playerError == null) return
+        if (!retries.allow(uptimeMs())) {
+            val rebuilds = PreviewRetries.MAX_REBUILDS
+            Log.w(TAG, "The preview gave up: its player failed again after $rebuilds new ones")
+            player.playWhenReady = false
+            onEnded?.invoke()
+            return
+        }
+        setProject(project, positionUs)
+    }
+
+    /** Lets go of the failed player; the new one gets the surface and the volume it had. */
+    private fun replacePlayer() {
+        // Its release can still report an error (a release that timed out): not the preview's.
+        player.removeListener(events)
+        player.release()
+        player = buildPlayer()
+        hasComposition = false
+        player.volume = volume
+        val surface = surface
+        val surfaceSize = surfaceSize
+        if (surface != null && surfaceSize != null) player.setVideoSurface(surface, surfaceSize)
+    }
+
+    private fun buildPlayer(): CompositionPlayer = newPlayer().also { it.addListener(events) }
 
     /**
      * The canvas clip at [frameRate] (#227). The first time a rate is used it is made in the
@@ -129,6 +192,7 @@ class PreviewPlayer(
     fun attach(surface: Surface, width: Int, height: Int) {
         if (released) return
         this.surface = surface
+        surfaceSize = Size(width, height)
         player.setVideoSurface(surface, Size(width, height))
         redraw()
     }
@@ -155,6 +219,7 @@ class PreviewPlayer(
 
     /** Plays the sound at [volume], 0 to 1: silent while a voiceover is recorded (#41). */
     fun setVolume(volume: Float) {
+        this.volume = volume
         player.volume = volume
     }
 
@@ -228,8 +293,12 @@ class PreviewPlayer(
 
     private var released = false
 
-    /** The surface the preview is on. */
+    /** The surface the preview is on, and its size, for a new player. */
     private var surface: Surface? = null
+    private var surfaceSize: Size? = null
+
+    /** The volume of the last [setVolume], for a new player. */
+    private var volume = 1f
 
     /**
      * Photos decode once per editor session instead of on every rebuild, and text draws again
@@ -294,6 +363,14 @@ class PreviewPlayer(
         const val PREVIEW_SHORT_SIDE = 540
         private const val IMAGE_SIDE = PREVIEW_SHORT_SIDE * 2
         private const val MAX_TEXTS = 32
+        private const val TAG = "PreviewPlayer"
+
+        // The replayable cache keeps the last frame, so a gesture redraws it through the
+        // compositor without a seek.
+        internal fun compositionPlayer(context: Context): CompositionPlayer =
+            CompositionPlayer.Builder(context)
+                .experimentalSetEnableReplayableCache(true)
+                .build()
 
         fun previewSize(format: Format): tech.idct.clipra.core.model.Size {
             val output = format.outputSize
