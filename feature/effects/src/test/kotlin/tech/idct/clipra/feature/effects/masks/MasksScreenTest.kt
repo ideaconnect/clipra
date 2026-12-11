@@ -1,6 +1,8 @@
 package tech.idct.clipra.feature.effects.masks
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -11,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -85,35 +88,40 @@ class MasksScreenTest {
         note: FollowFaces.Note? = null,
         // A Mosaic a mask added is at full strength (#239).
         effects: List<Effect> = listOf(Effect("mosaic", 1f)),
+        fontScale: Float = 1f,
     ) {
         Locale.setDefault(locale)
         shownNote.value = note
         val project = project(mask, effects)
         compose.setContent {
-            ClipraTheme {
-                MasksScreen(
-                    state = MasksUiState(
-                        project,
-                        project.layers[0].clips[0],
-                        loaded = true,
-                        tracking = tracking,
-                        note = shownNote.value,
-                    ),
-                    mask = mask,
-                    strength = effects.firstOrNull()?.strength ?: 1f,
-                    blockSize = 0.08f,
-                    actions = MasksActions(
-                        onBack = {},
-                        onShape = { shapes += it },
-                        onMaskLive = {},
-                        onMask = { masks += it },
-                        onMaskDone = {},
-                        onBlockSizeLive = {},
-                        onBlockSizeDone = {},
-                        onFollowFace = { follows += it },
-                    ),
-                    preview = {},
-                )
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, fontScale),
+            ) {
+                ClipraTheme {
+                    MasksScreen(
+                        state = MasksUiState(
+                            project,
+                            project.layers[0].clips[0],
+                            loaded = true,
+                            tracking = tracking,
+                            note = shownNote.value,
+                        ),
+                        mask = mask,
+                        strength = effects.firstOrNull()?.strength ?: 1f,
+                        blockSize = 0.08f,
+                        actions = MasksActions(
+                            onBack = {},
+                            onShape = { shapes += it },
+                            onMaskLive = {},
+                            onMask = { masks += it },
+                            onMaskDone = {},
+                            onBlockSizeLive = {},
+                            onBlockSizeDone = {},
+                            onFollowFace = { follows += it },
+                        ),
+                        preview = {},
+                    )
+                }
             }
         }
     }
@@ -235,5 +243,47 @@ class MasksScreenTest {
             compose.waitForIdle()
             compose.assertNoTextCut(tag = "mask-follow-note")
         }
+    }
+
+    // Every text at the narrowest supported phone width, at 100% and at 130% font (#386).
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xhdpi")
+    fun everyTextFitsA360DpPhone() {
+        show(oval)
+        compose.assertNoTextCut()
+    }
+
+    @Test
+    @Config(qualifiers = "pl-w360dp-h740dp-xhdpi")
+    fun everyTextFitsA360DpPhoneInPolish() {
+        show(oval, locale = Locale.forLanguageTag("pl-PL"))
+        compose.assertNoTextCut()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xhdpi")
+    fun everyTextFitsA360DpPhoneAtALargeFontScale() {
+        show(oval, fontScale = 1.3f)
+        compose.assertNoTextCut()
+    }
+
+    @Test
+    @Config(qualifiers = "pl-w360dp-h740dp-xhdpi")
+    fun everyTextFitsA360DpPhoneInPolishAtALargeFontScale() {
+        show(oval, locale = Locale.forLanguageTag("pl-PL"), fontScale = 1.3f)
+        compose.assertNoTextCut()
+    }
+
+    /**
+     * The design's width, and the only one of these five that catches the header's subtitle
+     * staying on the title's line at a large font scale when the switch is keyed on the width
+     * instead of the font scale (#386).
+     */
+    @Test
+    @Config(qualifiers = "pl-w390dp-h844dp-xhdpi")
+    fun everyTextFitsA390DpPhoneInPolishAtALargeFontScale() {
+        show(oval, locale = Locale.forLanguageTag("pl-PL"), fontScale = 1.3f)
+        compose.assertNoTextCut()
     }
 }

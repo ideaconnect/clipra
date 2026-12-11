@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -176,8 +177,11 @@ fun ChoiceCard(
             if (centered) Alignment.CenterHorizontally else Alignment.Start,
         ),
     ) {
-        // With very large fonts (#75) the picture makes way for the words.
-        if (LocalDensity.current.fontScale < LARGE_FONT_SCALE) leading?.invoke(selected)
+        // With very large fonts (#75) the picture makes way for the words; a compact card (three
+        // to a row, #386) does the same from a smaller font, since it has less room to begin with.
+        if (LocalDensity.current.fontScale < if (compact) LARGE_FONT_SCALE_COMPACT else LARGE_FONT_SCALE) {
+            leading?.invoke(selected)
+        }
         Column(
             verticalArrangement = Arrangement.spacedBy(2.dp),
             horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
@@ -407,7 +411,7 @@ fun LabelledSlider(
             style = type.body,
             color = colors.textSecondaryAlt,
             modifier = Modifier.width(labelWidth),
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         Slider(
@@ -431,7 +435,7 @@ fun LabelledSlider(
             style = type.meta.copy(fontSize = type.chip.fontSize),
             color = colors.textPrimary,
             modifier = Modifier
-                .width(56.dp)
+                .widthIn(min = 56.dp)
                 .padding(start = 8.dp),
             textAlign = TextAlign.End,
             maxLines = 1,
@@ -548,3 +552,9 @@ internal fun SelectionSample() {
 
 /** From this font scale on, choice cards drop their picture to keep the words whole. */
 private const val LARGE_FONT_SCALE = 1.5f
+
+/**
+ * From this font scale on, a compact [ChoiceCard] (three to a row, narrower than a regular one)
+ * drops its picture already, since the words need the room sooner there (#386).
+ */
+private const val LARGE_FONT_SCALE_COMPACT = 1.3f
