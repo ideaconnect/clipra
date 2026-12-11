@@ -1,5 +1,6 @@
 package tech.idct.clipra.feature.editor.animate
 
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -120,6 +121,26 @@ class AnimateScreenTest {
         // Half of 9.2 s is 4.6 s: up to 3 s.
         compose.onNodeWithTag("animate-in-length:3000000").assertExists()
         compose.onNodeWithTag("animate-in-length:5000000").assertDoesNotExist()
+    }
+
+    /** When nothing fits, the field opens no menu (#351, as Text's). */
+    @Test
+    fun lengthFieldIsDisabledWhenNothingFits() {
+        show(
+            sunset.copy(
+                durationUs = 150_000,
+                animation = Animation(enter = "zoom_in", exit = "fade"),
+            ),
+        )
+        compose.onNodeWithTag("animate-out-length").assertTextContains("0.08 s")
+        compose.onNodeWithTag("animate-out-length").assertIsNotEnabled()
+    }
+
+    /** Two decimals for a length that is not a whole tenth (#351, as Text's). */
+    @Test
+    fun lengthShowsTwoDecimalsWhenNotATenth() {
+        show(sunset.copy(animation = Animation(enter = "zoom_in", enterUs = 2_250_000)))
+        compose.onNodeWithTag("animate-in-length").assertTextContains("2.25 s")
     }
 
     @Test
