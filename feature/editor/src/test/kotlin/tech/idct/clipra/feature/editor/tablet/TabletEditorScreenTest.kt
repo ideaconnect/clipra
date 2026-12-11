@@ -1,15 +1,25 @@
 package tech.idct.clipra.feature.editor.tablet
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -17,6 +27,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -43,7 +55,9 @@ import tech.idct.clipra.feature.editor.EditorCallbacks
 import tech.idct.clipra.feature.editor.EditorUiState
 import tech.idct.clipra.feature.editor.timeline.LayerHeaderActions
 import tech.idct.clipra.feature.editor.timeline.TimelineActions
+import tech.idct.clipra.feature.editor.transportProblems
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** The tablet editor (#69) with the design's Lisbon weekend (design/screens/tablet). */
 @RunWith(AndroidJUnit4::class)
@@ -173,6 +187,10 @@ class TabletEditorScreenTest {
             canUndo = true,
         ),
     )
+
+    /** The width of the screen and the font's scale, for the rows at each size (#354). */
+    private var width by mutableStateOf(1280.dp)
+    private var fontScale by mutableFloatStateOf(1f)
 
     private fun show() {
         Locale.setDefault(Locale.US)
@@ -340,5 +358,132 @@ class TabletEditorScreenTest {
         compose.onNodeWithTag("tool:Copy").assertIsNotEnabled()
         compose.onNodeWithTag("tool:Paste").assertIsEnabled().performScrollTo().performClick()
         assertEquals(listOf("copy", "cut", "paste"), calls)
+    }
+
+    /**
+     * The transport at every tablet width (#354): each control whole at its full size inside the
+     * preview pane, the timecode on one line, and every other text whole on one line or not shown.
+     */
+    @Test
+    fun theTransportFitsEveryTabletWidth() {
+        Locale.setDefault(Locale.US)
+        assertEquals(emptyList<String>(), transportAtEachWidth())
+    }
+
+    @Test
+    @Config(qualifiers = "pl-w1280dp-h800dp-land-mdpi")
+    fun theTransportFitsEveryTabletWidthInPolish() {
+        Locale.setDefault(Locale.forLanguageTag("pl-PL"))
+        assertEquals(emptyList<String>(), transportAtEachWidth())
+    }
+
+    /** What is wrong with the transport at each width the issue measured, one line each. */
+    private fun transportAtEachWidth(): List<String> {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                ClipraTheme {
+                    Box(modifier = Modifier.width(width).fillMaxHeight()) {
+                        TabletEditorScreen(
+                            state = state,
+                            playing = false,
+                            callbacks = callbacks,
+                            actions = actions,
+                            preview = {},
+                        )
+                    }
+                }
+            }
+        }
+        // At 200% the Fit readout fits sideways at 1100 dp in English but not in height.
+        val rows = listOf(840, 960, 1024, 1100, 1200, 1280).map { it to 1f } +
+            listOf(1280 to 1.3f, 1100 to 2f, 1280 to 2f)
+        return rows.flatMap { (dp, scale) ->
+            width = dp.dp
+            fontScale = scale
+            compose.waitForIdle()
+            val problems = compose.transportProblems(
+                within = "preview-pane",
+                fullSize = mapOf(
+                    "previous-frame" to 48.dp,
+                    "play" to 56.dp,
+                    "next-frame" to 48.dp,
+                    "fullscreen" to 48.dp,
+                ),
+            )
+            problems.map { "$dp dp at ${(scale * 100).roundToInt()}%: $it" }
+        }
+    }
+
+    /**
+     * Below 1200 dp the rail's place and the inspector take turns beside the preview (#354): a
+     * place opens in place of the inspector and stays while media is added, the open place gives
+     * the side back, and tapping a clip or Speed brings the inspector.
+     */
+    @Test
+    @Config(qualifiers = "w960dp-h800dp-land-mdpi")
+    fun belowTheLargeWidthThePlaceAndTheInspectorTakeTurns() {
+        show()
+        val media = hasText("Media") and isSelectable()
+        compose.onNodeWithTag("inspector:clip").assertExists()
+        compose.onNodeWithTag("bin:tram.mp4").assertDoesNotExist()
+        compose.onNode(media).assertIsNotSelected()
+
+        compose.onNode(media).performClick()
+        compose.onNode(media).assertIsSelected()
+        compose.onNodeWithTag("inspector").assertDoesNotExist()
+        compose.onNodeWithTag("bin:tram.mp4").performClick()
+        compose.onNodeWithTag("bin:sintra.mp4").assertExists()
+
+        compose.onNode(media).performClick()
+        compose.onNodeWithTag("inspector:clip").assertExists()
+        compose.onNodeWithTag("bin:tram.mp4").assertDoesNotExist()
+
+        compose.onNode(media).performClick()
+        compose.onNodeWithTag("clip:sunset").performClick()
+        compose.onNodeWithTag("inspector:clip").assertExists()
+        compose.onNode(media).assertIsNotSelected()
+
+        compose.onNode(media).performClick()
+        compose.onNodeWithTag("tool:Speed").performScrollTo().performClick()
+        compose.onNodeWithTag("inspector:speed").assertExists()
+        compose.onNodeWithTag("bin:tram.mp4").assertDoesNotExist()
+        assertEquals(listOf("add:tram"), calls)
+    }
+
+    /** At 1200 dp and wider, the board's three panes (#354). */
+    @Test
+    @Config(qualifiers = "w1200dp-h800dp-land-mdpi")
+    fun fromTheLargeWidthTheBinAndTheInspectorAreBothShown() {
+        show()
+        compose.onNodeWithTag("inspector:clip").assertExists()
+        compose.onNodeWithTag("bin:tram.mp4").assertExists()
+        compose.onNode(hasText("Media") and isSelectable()).assertIsSelected()
+    }
+
+    /** The editor in an 840 dp window, the narrowest tablet layout (#354). */
+    @Test
+    @Config(qualifiers = "w840dp-h800dp-land-mdpi")
+    fun theEditorAt840Dp() {
+        show()
+        compose.onRoot().captureRoboImage(roborazziOptions = options)
+    }
+
+    @Test
+    @Config(qualifiers = "pl-w840dp-h800dp-land-mdpi")
+    fun theEditorAt840DpInPolish() {
+        Locale.setDefault(Locale.forLanguageTag("pl-PL"))
+        compose.setContent {
+            ClipraTheme {
+                TabletEditorScreen(
+                    state = state,
+                    playing = false,
+                    callbacks = callbacks,
+                    actions = actions,
+                    preview = {},
+                )
+            }
+        }
+        compose.onRoot().captureRoboImage(roborazziOptions = options)
     }
 }

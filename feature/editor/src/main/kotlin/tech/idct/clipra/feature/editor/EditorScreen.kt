@@ -50,7 +50,6 @@ import tech.idct.clipra.core.model.keyframeTimes
 import tech.idct.clipra.feature.editor.layers.isVisual
 import tech.idct.clipra.feature.editor.timeline.Timeline
 import tech.idct.clipra.feature.editor.timeline.TimelineActions
-import tech.idct.clipra.feature.editor.timeline.formatTimecode
 import tech.idct.clipra.feature.editor.voiceover.VoiceoverActions
 import tech.idct.clipra.feature.editor.voiceover.VoiceoverPanel
 import kotlin.math.abs
@@ -265,27 +264,15 @@ private fun PreviewArea(
 @Composable
 private fun Transport(state: EditorUiState, playing: Boolean, callbacks: EditorCallbacks) {
     val colors = ClipraTheme.colors
-    val type = ClipraTheme.typography
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(48.dp)
-            .padding(start = 16.dp, end = 8.dp),
+            .padding(start = 16.dp, end = 8.dp)
+            .testTag("transport"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = formatTimecode(state.playheadUs),
-                style = type.meta.copy(fontSize = type.chip.fontSize),
-                color = colors.textPrimary,
-                modifier = Modifier.testTag("timecode"),
-            )
-            Text(
-                text = "/ " + formatTimecode(state.project?.durationUs ?: 0),
-                style = type.meta.copy(fontSize = type.chip.fontSize),
-                color = colors.textTertiary,
-            )
-        }
+        TransportTime(state.playheadUs, state.project?.durationUs ?: 0, Modifier.weight(1f))
         Surface(
             onClick = callbacks.onPlayPause,
             modifier = Modifier
