@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
@@ -54,6 +55,7 @@ import tech.idct.clipra.core.model.Resolution
 import tech.idct.clipra.core.model.TextSpec
 import tech.idct.clipra.feature.editor.EditorCallbacks
 import tech.idct.clipra.feature.editor.EditorUiState
+import tech.idct.clipra.feature.editor.textsCut
 import tech.idct.clipra.feature.editor.timeline.LayerHeaderActions
 import tech.idct.clipra.feature.editor.timeline.TimelineActions
 import tech.idct.clipra.feature.editor.transportProblems
@@ -239,6 +241,64 @@ class TabletEditorScreenTest {
         show()
         compose.onNodeWithText("fps · making proxies · auto-saved", substring = true)
             .assertExists()
+    }
+
+    /** The header's texts stay whole at every tablet width, while proxies are made too (#379). */
+    @Test
+    fun theHeaderFitsEveryTabletWidth() {
+        Locale.setDefault(Locale.US)
+        assertEquals(emptyList<String>(), headerAtEachWidth("auto-saved"))
+    }
+
+    @Test
+    @Config(qualifiers = "pl-w1280dp-h800dp-land-mdpi")
+    fun theHeaderFitsEveryTabletWidthInPolish() {
+        Locale.setDefault(Locale.forLanguageTag("pl-PL"))
+        assertEquals(emptyList<String>(), headerAtEachWidth("zapis automatyczny"))
+    }
+
+    /** What is wrong with the header's texts at each width the issue measured, one line each. */
+    private fun headerAtEachWidth(lastPart: String): List<String> {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                ClipraTheme {
+                    Box(modifier = Modifier.width(width).fillMaxHeight()) {
+                        TabletEditorScreen(
+                            state = state,
+                            playing = false,
+                            callbacks = callbacks,
+                            actions = actions,
+                            preview = {},
+                        )
+                    }
+                }
+            }
+        }
+        val rows = listOf(840, 960, 1024, 1100, 1199, 1200, 1280).flatMap { dp ->
+            listOf(Triple(dp, 1f, false), Triple(dp, 1f, true))
+        } + listOf(Triple(840, 1.3f, false), Triple(1280, 1.3f, false), Triple(1280, 1.3f, true))
+        return rows.flatMap { (dp, scale, making) ->
+            width = dp.dp
+            fontScale = scale
+            state = state.copy(makingProxies = making)
+            compose.waitForIdle()
+            val percent = (scale * 100).roundToInt()
+            val note = if (making) " making proxies" else ""
+            val row = "$dp dp at $percent%$note"
+            // From 960 dp the whole line has room: its last part is shown, not only kept whole.
+            val line = compose.onNode(
+                hasText("×", substring = true) and hasAnyAncestor(hasTestTag("header")),
+                useUnmergedTree = true,
+            ).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
+            val whole = dp >= 960 && scale == 1f && !making
+            compose.textsCut(within = "header", oneLine = true).map { "$row: $it" } +
+                listOfNotNull(
+                    "$row: \"$line\" lacks its last part".takeIf {
+                        whole && !line.endsWith(lastPart)
+                    },
+                )
+        }
     }
 
     @Test

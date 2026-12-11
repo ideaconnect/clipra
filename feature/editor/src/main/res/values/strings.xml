@@ -216,6 +216,7 @@
     <!-- Tablet editor (#69) -->
     <string name="editor_tablet_close">Close the project</string>
     <string name="editor_tablet_format_line">%1$s · %2$d×%3$d · %4$d fps · %5$s · auto-saved</string>
+    <string name="editor_tablet_format_line_short">%1$s · %2$d×%3$d · %4$d fps · %5$s</string>
     <string name="editor_tablet_format_chip">%1$s · %2$s</string>
     <string name="editor_tablet_media">Media</string>
     <string name="editor_tablet_import">Import</string>

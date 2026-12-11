@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -363,7 +362,8 @@ private fun Header(project: Project, state: EditorUiState, callbacks: EditorCall
             .fillMaxWidth()
             .height(52.dp)
             .edge(colors.borderSubtle, bottom = true)
-            .padding(start = 8.dp, end = 16.dp),
+            .padding(start = 8.dp, end = 16.dp)
+            .testTag("header"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -378,36 +378,57 @@ private fun Header(project: Project, state: EditorUiState, callbacks: EditorCall
             contentDescription = null,
             modifier = Modifier.size(32.dp),
         )
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(
-                text = project.name,
-                style = type.headerTitle,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = project.name,
+                    style = type.headerTitle,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val whole = formatLine(project.format, state.makingProxies, short = false)
+                BoxWithConstraints {
+                    val measurer = rememberTextMeasurer()
+                    // The line gets its short form, without "auto-saved", only when the whole
+                    // line still does not fit the room the header leaves it (#379).
+                    val fits = measurer.measure(whole, type.meta, softWrap = false, maxLines = 1)
+                        .size.width <= constraints.maxWidth
+                    Text(
+                        text = if (fits) {
+                            whole
+                        } else {
+                            formatLine(project.format, state.makingProxies, short = true)
+                        },
+                        style = type.meta,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            IconAction(
+                icon = ClipraIcons.Undo,
+                contentDescription = stringResource(R.string.editor_undo),
+                onClick = callbacks.onUndo,
+                enabled = state.canUndo,
+                modifier = Modifier.testTag("undo"),
             )
-            Text(
-                text = formatLine(project.format, state.makingProxies),
-                style = type.meta,
-                color = colors.textSecondary,
-                maxLines = 1,
+            IconAction(
+                icon = ClipraIcons.Redo,
+                contentDescription = stringResource(R.string.editor_redo),
+                onClick = callbacks.onRedo,
+                enabled = state.canRedo,
+                modifier = Modifier.testTag("redo"),
             )
         }
-        IconAction(
-            icon = ClipraIcons.Undo,
-            contentDescription = stringResource(R.string.editor_undo),
-            onClick = callbacks.onUndo,
-            enabled = state.canUndo,
-            modifier = Modifier.testTag("undo"),
-        )
-        IconAction(
-            icon = ClipraIcons.Redo,
-            contentDescription = stringResource(R.string.editor_redo),
-            onClick = callbacks.onRedo,
-            enabled = state.canRedo,
-            modifier = Modifier.testTag("redo"),
-        )
-        Spacer(modifier = Modifier.weight(1f))
         FormatChip(project.format)
         PrimaryButton(
             text = stringResource(R.string.editor_export),
@@ -422,13 +443,19 @@ private fun Header(project: Project, state: EditorUiState, callbacks: EditorCall
 
 /**
  * "16:9 · 3840×2160 · 30 fps · proxies · auto-saved", with "making proxies" while they are made
- * (#217).
+ * (#217). The [short] form drops the last part ("auto-saved"), for when the whole line does not
+ * fit the room the header leaves it (#379).
  */
 @Composable
-private fun formatLine(format: Format, makingProxies: Boolean): String {
+private fun formatLine(format: Format, makingProxies: Boolean, short: Boolean): String {
     val size = format.outputSize
+    val stringRes = if (short) {
+        R.string.editor_tablet_format_line_short
+    } else {
+        R.string.editor_tablet_format_line
+    }
     return stringResource(
-        R.string.editor_tablet_format_line,
+        stringRes,
         format.ratio.label,
         size.width,
         size.height,
