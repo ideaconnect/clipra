@@ -217,8 +217,8 @@ class MasksScreenTest {
     }
 
     /**
-     * Every note fits the card on a 360 dp phone, without "…" (#336). Only the note is checked:
-     * the card's default note is cut at 360 dp already (#371).
+     * Every note fits the card on a 360 dp phone, without "…" (#336). The default note is
+     * checked as well. Only the note is checked.
      */
     @Test
     @Config(qualifiers = "w360dp-h740dp-xhdpi")
@@ -230,7 +230,7 @@ class MasksScreenTest {
 
     private fun assertEveryNoteFits(locale: Locale) {
         show(Mask(MaskShape.Oval), locale)
-        FollowFaces.Note.entries.forEach { note ->
+        (listOf(null) + FollowFaces.Note.entries).forEach { note ->
             shownNote.value = note
             compose.waitForIdle()
             compose.assertNoTextCut(tag = "mask-follow-note")

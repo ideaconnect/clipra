@@ -294,7 +294,8 @@ fun MasksScreen(
 
 /**
  * Follow face (#52): a switch with how it stands, "Tracked on the phone, frame by frame", how
- * far the tracking is, or how the last tracking ended without a path ([FollowFaces.Note]).
+ * far the tracking is, or how the last tracking ended without a path ([FollowFaces.Note]). On a
+ * phone narrower than about 375 dp the note wraps to a second line (#371).
  */
 @Composable
 private fun FollowFace(
@@ -337,7 +338,7 @@ private fun FollowFace(
                 },
                 style = ClipraTheme.typography.caption,
                 color = if (warns) colors.danger else colors.textSecondary,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("mask-follow-note"),
             )
