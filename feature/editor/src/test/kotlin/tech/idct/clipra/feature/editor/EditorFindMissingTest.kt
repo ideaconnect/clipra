@@ -73,6 +73,7 @@ class EditorFindMissingTest {
     /** The editor's work that outlives it, apart from the autosaver. */
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var cache: MediaCache
+    private lateinit var work: TestProxyWork
 
     /** A project with one clip whose media is on another device, as an import leaves it. */
     private val project = Project(
@@ -91,11 +92,13 @@ class EditorFindMissingTest {
 
     @Before
     fun setUp() {
+        work = TestProxyWork(context)
         cache = MediaCache(folder.newFolder("cache"))
     }
 
     @After
     fun tearDown() {
+        work.close(background)
         scope.cancel()
         background.cancel()
     }
