@@ -537,7 +537,12 @@ class TabletEditorScreenTest {
         onDuplicate = {}, onDelete = {}, onFreeze = {}, onExtract = {},
         onLayers = {}, onCrop = {}, onDismissMessage = {},
         timeline = TimelineActions(
-            {}, {}, { state = state.copy(selectedClipId = it) }, { _, _, _ -> }, { _, _, _ -> }, {},
+            {},
+            {},
+            { state = state.copy(selectedClipId = it) },
+            { _, _, _ -> },
+            { _, _, _ -> },
+            {},
         ),
     )
 
@@ -602,7 +607,8 @@ class TabletEditorScreenTest {
     }
 
     /** The rail's item: the first selectable node of that name (the inspector's tabs come later). */
-    private fun rail(label: String) = compose.onAllNodes(hasText(label) and isSelectable()).onFirst()
+    private fun rail(label: String) =
+        compose.onAllNodes(hasText(label) and isSelectable()).onFirst()
 
     /** Edit by text's Done, after a clip tap, brings the Captions place back, lit (#381). */
     @Test
