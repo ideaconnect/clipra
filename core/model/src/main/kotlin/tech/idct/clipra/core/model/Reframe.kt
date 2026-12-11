@@ -34,19 +34,36 @@ object Reframe {
     ) - project.format.ratio
 
     /**
-     * Whether [clip] gets a crop path: a video or photo covering the frame, not moved by
-     * keyframes, not turned and not in a mosaic cell. Other clips keep their place.
+     * Whether [clip] gets a crop path: a video or photo covering the frame (`Fill` at scale 1
+     * or more, as always), or, on a Blur [background] only, shown whole as it was added (`Fit`
+     * at scale 1, not moved): there `Fit` is the default placement, not the user's choice. A
+     * `Fit` clip on a colour background, or one the user scaled, moved or turned on Blur, keeps
+     * its place. Not moved by keyframes, not turned and not in a mosaic cell either way.
      */
-    fun follows(clip: Clip): Boolean {
+    fun follows(clip: Clip, background: Background): Boolean {
         val transform = clip.transform.value
+        val covers = when (transform.fit) {
+            Fit.Fill -> transform.scale >= 1f
+
+            // Blur's own placement (#334): whole, so the blurred fill shows around it.
+            Fit.Fit ->
+                background == Background.Blur &&
+                    transform.scale == 1f && transform.x == 0f && transform.y == 0f
+        }
         return (clip.type == ClipType.Video || clip.type == ClipType.Photo) &&
             clip.source != null &&
             clip.cell == null &&
             clip.transform.keyframes.isEmpty() &&
-            transform.fit == Fit.Fill &&
             transform.rotation == 0f &&
-            transform.scale >= 1f
+            covers
     }
+
+    /** The top clip under [atUs] that [follows]: what the board's preview follows. */
+    fun followed(project: Project, atUs: Long): Clip? = project.layers.asReversed()
+        .flatMap { it.clips }
+        .firstOrNull {
+            follows(it, project.format.background) && atUs >= it.startUs && atUs < it.endUs
+        }
 
     /** Where the new frame puts the subject: a face a little above the middle, else the middle. */
     fun aim(follow: Follow): Point = if (follow == Follow.Face) FACE_AIM else Point(0.5f, 0.5f)
@@ -283,7 +300,8 @@ object Reframe {
 
     /**
      * [project] in [ratio]. Clips that [follows] covers follow their subject in [samples] (see
-     * [path]), smoothed for [motion] and kept in frame; those without one are centred. With
+     * [path]), smoothed for [motion] and kept in frame; those without one are centred. A clip
+     * placed whole on a Blur project covers the frame in the copy, as a `Fill` clip does. With
      * [boxes] (where each title shows in the new frame), titles that don't move by keyframes are
      * kept inside it.
      */
@@ -306,11 +324,25 @@ object Reframe {
                         val source = clip.source?.let { project.asset(it.mediaId) }?.displaySize
                         val box = boxes?.get(clip.id)
                         when {
-                            follows(clip) && source != null && source.width > 0 -> {
-                                val leash = leash(clip.transform.value, frame, source)
+                            follows(clip, project.format.background) &&
+                                source != null && source.width > 0 -> {
+                                // Worked out as if the clip already covered the frame, so a
+                                // Blur Fit clip gets the same path a Fill clip would.
+                                val covering = clip.copy(
+                                    transform = Keyframed(
+                                        clip.transform.value.copy(fit = Fit.Fill),
+                                    ),
+                                )
+                                val leash = leash(covering.transform.value, frame, source)
                                 val path = samples[clip.id]?.let { path(it, motion, leash) }
                                 clip.copy(
-                                    transform = cropPath(clip, frame, source, path.orEmpty(), aim),
+                                    transform = cropPath(
+                                        covering,
+                                        frame,
+                                        source,
+                                        path.orEmpty(),
+                                        aim,
+                                    ),
                                 )
                             }
 

@@ -184,7 +184,7 @@ class ReframeViewModel @Inject constructor(
             // A slider being dragged settles first.
             delay(SETTLE_MS)
             val oldFrame = project.format.outputSize
-            val clip = followed(project)
+            val clip = Reframe.followed(project, playheadUs)
             val picture = clip?.source?.let { project.asset(it.mediaId) }?.displaySize
             // The people along the clip as the copy will follow them, when their masks are made;
             // else what the frame at the playhead shows.
@@ -239,11 +239,6 @@ class ReframeViewModel @Inject constructor(
             mutableState.update { it.copy(result = result) }
         }
     }
-
-    /** The clip the preview follows: the top one under the playhead that gets a crop path. */
-    private fun followed(project: Project): Clip? = project.layers.asReversed()
-        .flatMap { it.clips }
-        .firstOrNull { Reframe.follows(it) && playheadUs >= it.startUs && playheadUs < it.endUs }
 
     /** Where the [moved] clip's new frame shows its picture at the playhead, on the old frame. */
     private fun window(

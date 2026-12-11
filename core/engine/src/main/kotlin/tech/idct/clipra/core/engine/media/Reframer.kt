@@ -53,7 +53,8 @@ class Reframer @Inject constructor(
         onProgress: (Float) -> Unit = {},
     ): Map<String, List<Pair<Long, Point?>>> = withContext(Dispatchers.Default) {
         if (follow == Reframe.Follow.Fixed) return@withContext emptyMap()
-        val clips = project.layers.flatMap { it.clips }.filter(Reframe::follows)
+        val clips = project.layers.flatMap { it.clips }
+            .filter { Reframe.follows(it, project.format.background) }
         val found = HashMap<String, List<Pair<Long, Point?>>>()
         clips.forEachIndexed { index, clip ->
             ensureActive()
