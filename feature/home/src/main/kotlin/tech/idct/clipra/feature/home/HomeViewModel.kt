@@ -22,6 +22,7 @@ import tech.idct.clipra.core.model.ProjectJson
 import tech.idct.clipra.core.models.AiModel
 import tech.idct.clipra.core.models.ModelManager
 import tech.idct.clipra.core.models.ModelStatus
+import java.io.FileNotFoundException
 import javax.inject.Inject
 
 /** What Home says once a project file is saved or imported (#339). */
@@ -94,7 +95,7 @@ class HomeViewModel @Inject constructor(
     fun saveFile(id: String) {
         viewModelScope.launch {
             mutableMessage.value = try {
-                val project = projects.load(id) ?: return@launch
+                val project = projects.load(id) ?: throw FileNotFoundException(id)
                 HomeMessage.Saved(transfer.save(project))
             } catch (cancelled: CancellationException) {
                 throw cancelled
