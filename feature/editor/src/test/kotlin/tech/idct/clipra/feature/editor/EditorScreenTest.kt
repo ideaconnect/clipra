@@ -481,6 +481,7 @@ class EditorScreenTest {
     }
 
     private val cuts = listOf("quick-cut-left", "quick-split", "quick-cut-right")
+    private val frameSteps = listOf("previous-frame", "next-frame")
 
     private fun showQuickActions(state: () -> EditorUiState, callbacks: EditorCallbacks = noop) {
         compose.setContent {
@@ -530,14 +531,21 @@ class EditorScreenTest {
         // tram is at 9.2-13.2 s, so 7.12 s is outside it.
         state = state.copy(selectedClipId = "tram")
         cuts.forEach { compose.onNodeWithTag(it).assertIsNotEnabled() }
+        frameSteps.forEach { compose.onNodeWithTag(it).assertIsEnabled() }
         compose.onNodeWithTag("quick-delete").assertIsEnabled()
 
         // Less than a frame before its end.
         val end = project.findClip("tram")!!.second.endUs
         state = state.copy(playheadUs = end - MIN_CLIP_US + 1)
         cuts.forEach { compose.onNodeWithTag(it).assertIsNotEnabled() }
+        frameSteps.forEach { compose.onNodeWithTag(it).assertIsEnabled() }
         state = state.copy(playheadUs = end - MIN_CLIP_US)
         cuts.forEach { compose.onNodeWithTag(it).assertIsEnabled() }
+        // At either end of the project a step changes nothing, and both stay on.
+        state = state.copy(playheadUs = 0)
+        frameSteps.forEach { compose.onNodeWithTag(it).assertIsEnabled() }
+        state = state.copy(playheadUs = project.durationUs)
+        frameSteps.forEach { compose.onNodeWithTag(it).assertIsEnabled() }
 
         val oneLayer = project.copy(layers = listOf(project.layers[2]), links = emptyList())
         state = state.copy(project = oneLayer, selectedClipId = "sunset", playheadUs = 7_120_000)
@@ -572,13 +580,15 @@ class EditorScreenTest {
             ),
         )
 
-        compose.onNodeWithTag("previous-frame").performClick()
+        compose.onNodeWithTag("previous-frame").assertContentDescriptionEquals("Previous frame")
+            .performClick()
         compose.onNodeWithContentDescription("Cut left: remove the part before the playhead")
             .performClick()
         compose.onNodeWithTag("quick-split").assertContentDescriptionEquals("Split").performClick()
         compose.onNodeWithContentDescription("Cut right: remove the part after the playhead")
             .performClick()
-        compose.onNodeWithTag("next-frame").performClick()
+        compose.onNodeWithTag("next-frame").assertContentDescriptionEquals("Next frame")
+            .performClick()
         compose.onNodeWithTag("quick-delete").assertContentDescriptionEquals("Delete")
             .performClick()
         // sunset is on L3, so its layer can go either way: to L4 (index 3) or L2 (index 1).

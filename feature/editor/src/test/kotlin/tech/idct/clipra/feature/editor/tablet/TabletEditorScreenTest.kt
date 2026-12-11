@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -221,8 +222,10 @@ class TabletEditorScreenTest {
         compose.onNodeWithTag("tool:Stabilize").performClick()
         // The toolbar scrolls: Copy, Cut and Paste (#340) push Snap past its right edge.
         compose.onNodeWithTag("snap").performScrollTo().performClick()
-        compose.onNodeWithTag("previous-frame").performClick()
-        compose.onNodeWithTag("next-frame").performClick()
+        compose.onNodeWithTag("previous-frame").assertContentDescriptionEquals("Previous frame")
+            .performClick()
+        compose.onNodeWithTag("next-frame").assertContentDescriptionEquals("Next frame")
+            .performClick()
         compose.onNodeWithTag("layer-header:L6").assertExists()
         assertEquals(
             listOf("add:tram", "stabilize", "snap:false", "frame:false", "frame:true"),
