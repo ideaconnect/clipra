@@ -302,13 +302,7 @@ object ProjectRender {
             }
         }
         val enterEnd = if (animation.enter != null) enterLength else 0L
-        val exitStart = if (animation.exit !=
-            null
-        ) {
-            clip.durationUs - exitLength
-        } else {
-            clip.durationUs
-        }
+        val exitStart = clip.durationUs - if (animation.exit != null) exitLength else 0L
         return buildList {
             if (enterEnd > 0) addAll(pieces(0, enterEnd, "in"))
             if (exitStart > enterEnd) {

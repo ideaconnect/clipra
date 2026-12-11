@@ -1,6 +1,7 @@
 package tech.idct.clipra.feature.text
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -160,6 +161,71 @@ class TextScreenTest {
         assertEquals(Animation(enter = "typewriter", exit = "fade"), animated.last())
         compose.onNodeWithTag("text-in:none").performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(Animation(), animated.last())
+    }
+
+    /** A clip with [animation] and [durationUs], shared by the Length tests below (#351). */
+    private fun showAnimated(
+        animation: Animation,
+        durationUs: Long = 3_000_000,
+        onAnimation: (Animation) -> Unit = {},
+    ) {
+        val spec = card.copy(text = "Day two")
+        val base = project(spec)
+        val clip = base.layers[2].clips[0].copy(durationUs = durationUs, animation = animation)
+        val layer3 = base.layers[2].copy(clips = listOf(clip))
+        val project = base.copy(layers = base.layers.take(2) + layer3)
+        compose.setContent {
+            ClipraTheme {
+                TextScreen(
+                    state = TextUiState(project, project.layers[2].clips[0], loaded = true),
+                    draft = spec.text,
+                    actions = TextActions(
+                        onBack = {},
+                        onDraft = {},
+                        onSpec = {},
+                        onAnimation = onAnimation,
+                    ),
+                    preview = {},
+                )
+            }
+        }
+    }
+
+    /** The Out field's own length (#351): it is Out's, not a copy of In's. */
+    @Test
+    fun textOutLengthIsItsOwn() {
+        val animated = mutableListOf<Animation>()
+        showAnimated(
+            Animation(enter = "typewriter", exit = "fade", enterUs = 1_200_000),
+            onAnimation = { animated += it },
+        )
+        compose.onNodeWithTag("text-in-length").performScrollTo().assertTextContains("1.2 s")
+        compose.onNodeWithTag("text-out-length").performScrollTo().assertTextContains("0.6 s")
+        compose.onNodeWithTag("text-out-length").performSemanticsAction(SemanticsActions.OnClick)
+        // Going both ways, Out's room is half the 3 s clip: up to 1.5 s, not 2 s.
+        compose.onNodeWithTag("text-out-length:1500000").assertExists()
+        compose.onNodeWithTag("text-out-length:2000000").assertDoesNotExist()
+        compose.onNodeWithTag("text-out-length:1000000")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(
+            Animation(enter = "typewriter", exit = "fade", enterUs = 1_200_000, exitUs = 1_000_000),
+            animated.last(),
+        )
+    }
+
+    /** When nothing fits, the field opens no menu (#351). */
+    @Test
+    fun textLengthFieldIsDisabledWhenNothingFits() {
+        showAnimated(Animation(enter = "typewriter", exit = "fade"), durationUs = 150_000)
+        compose.onNodeWithTag("text-out-length").performScrollTo().assertTextContains("0.08 s")
+        compose.onNodeWithTag("text-out-length").assertIsNotEnabled()
+    }
+
+    /** Two decimals for a length that is not a whole tenth (#351). */
+    @Test
+    fun textLengthShowsTwoDecimalsWhenNotATenth() {
+        showAnimated(Animation(enter = "typewriter", enterUs = 250_000))
+        compose.onNodeWithTag("text-in-length").performScrollTo().assertTextContains("0.25 s")
     }
 
     /**
