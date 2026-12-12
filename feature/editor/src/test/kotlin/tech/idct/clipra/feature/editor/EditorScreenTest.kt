@@ -28,6 +28,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -362,6 +363,76 @@ class EditorScreenTest {
         Locale.setDefault(Locale.forLanguageTag("pl-PL"))
         showHeader { true }
         compose.onNodeWithText("fps · tworzenie proxy", substring = true).assertExists()
+    }
+
+    /**
+     * The header on narrow phones and at larger fonts, while proxies are made too (#391): no text
+     * cut, and the line ends with the proxies' state. The project's name is the user's and may be
+     * shortened.
+     */
+    @Test
+    fun theHeaderFitsNarrowPhones() {
+        Locale.setDefault(Locale.US)
+        val problems = headerAtEachSize(ready = "· proxies", making = "· making proxies")
+        assertEquals(emptyList<String>(), problems)
+    }
+
+    @Test
+    @Config(qualifiers = "pl-w390dp-h844dp-xhdpi")
+    fun theHeaderFitsNarrowPhonesInPolish() {
+        Locale.setDefault(Locale.forLanguageTag("pl-PL"))
+        val problems = headerAtEachSize(ready = "· proxy", making = "· tworzenie proxy")
+        assertEquals(emptyList<String>(), problems)
+    }
+
+    /**
+     * What is wrong with the header at 360, 390 and 412 dp, each at 100, 115 and 130%, with the
+     * proxies ready and while they are made.
+     */
+    private fun headerAtEachSize(ready: String, making: String): List<String> {
+        var width by mutableStateOf(390.dp)
+        var fontScale by mutableFloatStateOf(1f)
+        var makingProxies by mutableStateOf(false)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                ClipraTheme {
+                    Box(modifier = Modifier.width(width).fillMaxHeight()) {
+                        EditorScreen(
+                            state = EditorUiState(
+                                project = project,
+                                loaded = true,
+                                makingProxies = makingProxies,
+                            ),
+                            playing = false,
+                            callbacks = noop,
+                            preview = {},
+                        )
+                    }
+                }
+            }
+        }
+        val rows = listOf(360, 390, 412).flatMap { dp ->
+            listOf(1f, 1.15f, 1.3f).flatMap { scale ->
+                listOf(false, true).map { Triple(dp, scale, it) }
+            }
+        }
+        return rows.flatMap { (dp, scale, proxies) ->
+            width = dp.dp
+            fontScale = scale
+            makingProxies = proxies
+            compose.waitForIdle()
+            val row = "$dp dp at ${(scale * 100).roundToInt()}%" +
+                if (proxies) " making proxies" else ""
+            val line = compose.onNode(
+                hasText("fps", substring = true) and hasAnyAncestor(hasTestTag("header")),
+                useUnmergedTree = true,
+            ).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
+            val state = if (proxies) making else ready
+            val cut = compose.textsCut(within = "header").filterNot { it == project.name }
+            cut.map { "$row: $it" } +
+                listOfNotNull("$row: \"$line\" lacks \"$state\"".takeIf { !line.endsWith(state) })
+        }
     }
 
     /**
