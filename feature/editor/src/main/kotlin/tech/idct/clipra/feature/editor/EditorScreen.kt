@@ -169,8 +169,12 @@ fun EditorScreen(
             ScreenHeader(
                 title = project.name,
                 subtitle = formatLine(project.format, state.makingProxies),
+                // Beside Export a phone cuts the line (#391), and while proxies are made it is
+                // cut at every width, so the line gets its own line instead.
+                subtitleOwnLine = true,
                 navigation = HeaderNavigation.Close,
                 onNavigate = callbacks.onClose,
+                modifier = Modifier.testTag("header"),
                 actions = {
                     PrimaryButton(
                         text = stringResource(R.string.editor_export),

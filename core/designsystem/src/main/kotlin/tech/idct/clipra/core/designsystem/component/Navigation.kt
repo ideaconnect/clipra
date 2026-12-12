@@ -54,7 +54,8 @@ enum class HeaderNavigation { Back, Close }
  *
  * [subtitleOwnLine] puts the subtitle on its own line under the title and the actions, across the
  * whole header, for a subtitle that would be cut beside several actions on a 360 dp phone (#237).
- * There the subtitle line alone is the button.
+ * There the subtitle line alone is the button. Without [onSubtitle] the own line is not a button
+ * and does not keep the 48 dp touch target, only 8 dp under it (#391).
  */
 @Composable
 fun ScreenHeader(
@@ -115,7 +116,9 @@ fun ScreenHeader(
 
 /**
  * The subtitle of [ScreenHeader] on its own line. Its button starts [start] from the header's edge
- * and its text 6 dp further, under the title's; a long one wraps rather than cut words.
+ * and its text 6 dp further, under the title's; a long one wraps rather than cut words. With
+ * [onSubtitle] it keeps the header's 48 dp touch target; without one it is a plain line with 8 dp
+ * of padding under it instead (#391).
  */
 @Composable
 private fun SubtitleLine(
@@ -129,7 +132,13 @@ private fun SubtitleLine(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = start, end = 8.dp)
-            .heightIn(min = ClipraDimens.TouchTarget)
+            .then(
+                if (onSubtitle != null) {
+                    Modifier.heightIn(min = ClipraDimens.TouchTarget)
+                } else {
+                    Modifier.padding(bottom = 8.dp)
+                },
+            )
             .then(
                 if (onSubtitle != null) {
                     Modifier
