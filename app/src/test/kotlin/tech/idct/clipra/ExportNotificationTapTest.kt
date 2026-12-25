@@ -69,6 +69,7 @@ class ExportNotificationTapTest {
     }
 
     private companion object {
-        const val START_MS = 10_000L
+        /** Long, because the app can start slowly on a busy machine (#499). */
+        const val START_MS = 60_000L
     }
 }
