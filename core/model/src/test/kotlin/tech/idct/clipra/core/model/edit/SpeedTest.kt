@@ -480,6 +480,71 @@ class SpeedTest {
         assertEquals(x, fast.clip("x"))
     }
 
+    // Parts such as Edit by text leaves (#497): 0-3, 3-6 and 6-9 s in one link group.
+    private val first = video("first", 0, MediaRef("v", 0, 3 * sec))
+    private val middle = video("middle", 3 * sec, MediaRef("v", 3 * sec, 6 * sec))
+    private val last = video("last", 6 * sec, MediaRef("v", 6 * sec, 9 * sec))
+    private val parts = project.copy(
+        layers = listOf(Layer("L1", clips = listOf(first, middle, last))),
+        links = listOf(LinkGroup("g", listOf("first", "middle", "last"))),
+    )
+
+    @Test
+    fun aSlowDownThatWouldPutALinkedPartInsideTheClipIsRefused() {
+        // At 0.25x "middle" would play at 3-15 s and "first" would move from 0 to 9 s.
+        val history = EditHistory(parts)
+        val rejected = assertThrows(EditRejected::class.java) {
+            history.apply(SetSpeed("middle", Speed(rate = 0.25)))
+        }
+        assertEquals(EditRejected.Reason.Overlap, rejected.reason)
+        assertEquals(parts, history.project)
+    }
+
+    @Test
+    fun anOverlapOnlyOnTheDetachedSoundsLayerRefusesTheSlowDown() {
+        // The jingle goes with "b": at 0.25x it would move to 12-13 s, inside the sound's
+        // 2-18 s. The video's own layer has room.
+        val a = video("a", 2 * sec, MediaRef("v", 0, 4 * sec))
+        val b = video("b", 6 * sec, MediaRef("v", 4 * sec, 6 * sec))
+        val jingle = Clip("jingle", ClipType.Audio, 0, sec, source = MediaRef("m", 0, sec))
+        val detached = project.copy(
+            layers = listOf(
+                Layer("L1", clips = listOf(a, b)),
+                Layer("L2", clips = listOf(jingle, a.copy(id = "sound", type = ClipType.Audio))),
+            ),
+            links = listOf(
+                LinkGroup("g1", listOf("a", "sound")),
+                LinkGroup("g2", listOf("b", "jingle")),
+            ),
+        )
+
+        for (picked in listOf("a", "sound")) {
+            val rejected = assertThrows(picked, EditRejected::class.java) {
+                SetSpeed(picked, Speed(rate = 0.25)).apply(detached)
+            }
+            assertEquals(EditRejected.Reason.Overlap, rejected.reason)
+        }
+    }
+
+    @Test
+    fun aProjectSavedWithAPartInsideTheClipCanStillBePutRight() {
+        // The layer as it could be saved before #497: "first" inside the slowed "middle".
+        val slow = middle.copy(durationUs = 12 * sec, speed = Speed(rate = 0.25))
+        val saved = parts.updateLayer("L1") {
+            it.copy(
+                clips = listOf(slow, first.copy(startUs = 9 * sec), last.copy(startUs = 15 * sec)),
+            )
+        }
+
+        assertEquals(parts, SetSpeed("middle", Speed()).apply(saved))
+        // A change that keeps the length isn't refused either.
+        val backwards = Speed(rate = 0.25, reverse = true)
+        assertEquals(
+            saved.replaceClip(slow.copy(speed = backwards)),
+            SetSpeed("middle", backwards).apply(saved),
+        )
+    }
+
     @Test
     fun aSlowDownThatWouldStartACaptionBeforeZeroIsRefused() {
         // talk trimmed to 1-10 s keeps its caption c0 at 0-1.5 s: c0 reaches 1 s back (#324).
