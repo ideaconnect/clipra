@@ -45,9 +45,17 @@ internal object MediaSources {
     }
 }
 
-/** The track the compositor draws: the first video track, or null. */
-internal fun MediaExtractor.videoTrack(): Int? = (0 until trackCount).firstOrNull {
-    getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")
+/**
+ * The track the compositor draws, or null: the first video track that isn't Dolby Vision, or that
+ * one when it is the only one. From Android 11 on, an iPhone's HDR video has two over the same
+ * samples: `video/dolby-vision`, for which many phones have no decoder, then its base layer, the
+ * plain HLG or PQ picture that `ToneMapping` expects (#493).
+ */
+internal fun MediaExtractor.videoTrack(): Int? {
+    fun mime(track: Int) = getTrackFormat(track).getString(MediaFormat.KEY_MIME).orEmpty()
+    val videos = (0 until trackCount).filter { mime(it).startsWith("video/") }
+    return videos.firstOrNull { mime(it) != MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION }
+        ?: videos.firstOrNull()
 }
 
 /** The track whose sound is read: the first sound track, or null. */

@@ -29,9 +29,9 @@ internal value class TrackOffset(private val us: Long) {
 }
 
 /**
- * Selects [track], the first video or sound track of [source], before anything was read or sought,
- * and returns how to get the file's times from this extractor's. Throws when [source] can't be
- * opened again.
+ * Selects [track], a video or sound track of [source], before anything was read or sought, and
+ * returns how to get the file's times from this extractor's. Throws when [source] can't be opened
+ * again.
  *
  * It is the difference between the first time the file says and the first one the extractor gives,
  * not Android 10's rule worked out again: that one already takes off the delay of B-frames, and a
