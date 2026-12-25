@@ -27,11 +27,11 @@ internal class FailedMedia(context: Context, cache: MediaCache) {
     fun file(asset: MediaAsset): String = resolver.source(asset).orEmpty()
 
     /**
-     * Keeps [asset] as failed. [file] is what [file] gave before the attempt read it: a proxy
+     * Keeps [asset] as failed. [source] is what [file] gave before the attempt read it: a proxy
      * made during the attempt is another file to read.
      */
-    fun add(asset: MediaAsset, file: String) {
-        tried[asset.id] = file
+    fun add(asset: MediaAsset, source: String) {
+        tried[asset.id] = source
         failed.update { it + asset.id }
     }
 

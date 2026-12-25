@@ -256,6 +256,41 @@ class EditorFailedSearchTest {
         assertEquals(2, searches.get())
     }
 
+    /** The analysis read the original, so the proxy made meanwhile is another file to read. */
+    @Test
+    fun aProxyMadeDuringTheAnalysisCountsAsAnotherFile() {
+        original.writeBytes(ByteArray(64))
+        firstAnalysis = {
+            // The stop check is asked after the analysis has failed, and here the proxy lands.
+            stabilizer.prepare(asset) {
+                makeProxy()
+                false
+            }
+            ListenableWorker.Result.failure()
+        }
+        val editor = editor()
+        awaitBothFailed()
+
+        editor.animate()
+        settle()
+
+        assertEquals(2, analyses.get())
+    }
+
+    @Test
+    fun anEditLeavesASearchAndAnAnalysisThatRunAlone() {
+        firstSearch = { never.await() }
+        firstAnalysis = { never.await() }
+        val editor = editor()
+        await("both to start") { searches.get() == 1 && analyses.get() == 1 }
+        settle()
+
+        editor.animate()
+        settle()
+
+        assertStarted(searches = 1, analyses = 1)
+    }
+
     @Test
     fun theStrengthSliderStartsNoFailedAnalysis() {
         val editor = editor()

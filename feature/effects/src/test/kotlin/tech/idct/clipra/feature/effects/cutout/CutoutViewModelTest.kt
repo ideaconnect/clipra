@@ -205,19 +205,25 @@ class CutoutViewModelTest {
 
     @Test
     fun openingTheBoardAgainSearchesAFailedMediaAgain() {
-        searchWorker = { context, params, n ->
-            if (n == 1) {
-                CutoutWorker(context, params, cutouts)
-            } else {
-                worker(context, params) { never.await() }
-            }
-        }
+        failTheFirstSearch()
         open(take("take")).awaitState { it.search == PersonSearch.Failed }
 
         val again = open(take("take", cutout = Cutout()))
 
-        again.awaitState { it.search == PersonSearch.Finding(0f) }
-        assertEquals(2, searched.get())
+        again.awaitSecondSearch()
+    }
+
+    @Test
+    fun goingBackFromChromaKeySearchesAFailedMediaAgain() {
+        failTheFirstSearch()
+        val board = open(take("take"))
+        board.awaitState { it.search == PersonSearch.Failed }
+        board.setChroma(true)
+        board.awaitState { it.cutout.key != null }
+
+        board.setChroma(false)
+
+        board.awaitSecondSearch()
     }
 
     @Test
@@ -240,6 +246,25 @@ class CutoutViewModelTest {
     ): ListenableWorker = object : CoroutineWorker(context, params) {
         override suspend fun doWork(): Result = work()
     }
+
+    /** The first search is the real one, which fails here and ends; a later one waits. */
+    private fun failTheFirstSearch() {
+        searchWorker = { context, params, n ->
+            if (n == 1) {
+                CutoutWorker(context, params, cutouts)
+            } else {
+                worker(context, params) { never.await() }
+            }
+        }
+    }
+
+    /**
+     * Waits until the board is searching a second time. The state alone is not enough: it says
+     * so once the media is no longer failed, and while the first work is still ending, the
+     * second worker is made a moment later.
+     */
+    private fun CutoutViewModel.awaitSecondSearch() =
+        awaitState { it.search == PersonSearch.Finding(0f) && searched.get() == 2 }
 
     /** The Cutout board on the first of [clips], in a project with the green-screen take. */
     private fun open(vararg clips: Clip): CutoutViewModel {
