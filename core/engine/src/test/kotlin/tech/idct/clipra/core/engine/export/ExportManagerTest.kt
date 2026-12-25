@@ -49,6 +49,9 @@ class ExportManagerTest {
 
     private enum class Step { Render, Publish, Named, Extras }
 
+    /** How an export ends. */
+    private enum class End { Done, Failed, Cancelled }
+
     /** What the fake does in one export. */
     private class Plan(
         /** The step the export waits in, until [go] completes or the export is cancelled. */
@@ -589,6 +592,47 @@ class ExportManagerTest {
         val warnings = ShadowLog.getLogsForTag(EXPORT_MANAGER_TAG)
         assertEquals(1, warnings.size)
         assertEquals("Couldn't delete $videoUri of a cancelled export", warnings.single().msg)
+    }
+
+    /**
+     * What the clean-up of a project's files asks (#494): an export runs, paused or not, in every
+     * step until it is done, has failed or is cancelled.
+     */
+    @Test
+    fun anExportRunsUntilItIsDoneFailedOrCancelled() = runTest {
+        val (manager, steps) = exports()
+        assertFalse(manager.isRunning)
+        for (step in Step.entries) {
+            for (end in End.entries) {
+                val message = "$step, $end"
+                val plan = Plan(holdIn = step)
+                steps.plans["p"] = plan
+                manager.start(project("p"), ExportSettings())
+                val waiting = backgroundScope.launch { manager.awaitEnd() }
+                runCurrent()
+                assertEquals(message, step, steps.reached)
+                assertTrue(message, manager.isRunning)
+                assertFalse(message, waiting.isCompleted)
+
+                manager.pause()
+                runCurrent()
+                assertTrue("$message, paused", manager.isRunning)
+                assertFalse("$message, paused", waiting.isCompleted)
+
+                when (end) {
+                    End.Done -> plan.go.complete(Unit)
+
+                    End.Failed -> plan.go.completeExceptionally(
+                        ExportFailedException(ExportFailure.Storage),
+                    )
+
+                    End.Cancelled -> manager.cancel()
+                }
+                runCurrent()
+                assertFalse(message, manager.isRunning)
+                assertTrue(message, waiting.isCompleted)
+            }
+        }
     }
 
     private companion object {

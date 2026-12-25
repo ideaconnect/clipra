@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.isActive
@@ -58,6 +59,7 @@ import tech.idct.clipra.core.model.edit.LayerTarget
 import tech.idct.clipra.core.model.edit.RelinkMedia
 import tech.idct.clipra.core.model.edit.RenameProject
 import tech.idct.clipra.core.model.edit.SetLayerLocked
+import tech.idct.clipra.core.model.export.RunningExport
 import java.io.File
 import java.net.URI
 import java.nio.file.Files
@@ -1072,8 +1074,153 @@ class ProjectRepositoryTest {
         assertEquals(listOf(project.id), repository.observeRecent().first().map { it.id })
     }
 
+    /**
+     * An export reads its originals until its last step (#494), so Home's Delete meanwhile takes
+     * the project and leaves its files. They go once the export has ended.
+     */
+    @Test
+    fun aProjectDeletedDuringAnExportKeepsItsFilesUntilTheExportEnds() = runTest {
+        val export = FakeExport()
+        val open = OpenProjects(repository, backgroundScope, export)
+        val copy = copy("abc.mp4")
+        val voice = voice("voice.m4a")
+        val project = linkingProject(copy, voice)
+        export.running.value = true
+
+        open.delete(project.id)
+        runCurrent()
+
+        assertNull(repository.load(project.id))
+        assertEquals(emptyList<ProjectSummary>(), repository.observeRecent().first())
+        assertTrue(copy.exists())
+        assertTrue(voice.exists())
+
+        export.running.value = false
+        runCurrent()
+
+        assertFalse(copy.exists())
+        assertFalse(voice.exists())
+    }
+
+    /**
+     * The last close while an export runs (#494) deletes nothing, not even what an Undo of the
+     * import unlinked: the export may have started before the Undo. It all goes at its end.
+     */
+    @Test
+    fun theLastCloseDuringAnExportDeletesUnlinkedFilesOnlyWhenTheExportEnds() = runTest {
+        val export = FakeExport()
+        // Home's index answers on Room's own threads, which runCurrent() doesn't wait for.
+        val files = ProjectFiles(directory)
+        val io = UnconfinedTestDispatcher(testScheduler)
+        val unindexed = ProjectRepository(files, NoIndex, { now }, io, copies, recordings)
+        files.write(Project(id = "a", name = "A"))
+        val open = OpenProjects(unindexed, backgroundScope, export)
+        val copy = copy("abc.mp4")
+        val voice = voice("voice.m4a")
+        val session = open.acquire("a")!!
+        session.edit {
+            it.copy(media = listOf(linking("c", copy), linking("v", voice, recorded = true)))
+        }
+        export.running.value = true
+        session.undo()
+
+        // In the background: a release that waited for the export would never end.
+        val closing = backgroundScope.launch { open.release("a") }
+        runCurrent()
+
+        assertTrue(closing.isCompleted)
+        assertTrue(copy.exists())
+        assertTrue(voice.exists())
+
+        export.running.value = false
+        runCurrent()
+
+        assertFalse(copy.exists())
+        assertFalse(voice.exists())
+    }
+
+    /** With no export running, Home's Delete removes the project's files at once. */
+    @Test
+    fun aProjectDeletedWithNoExportLosesItsFilesAtOnce() = runTest {
+        val open = OpenProjects(repository, backgroundScope, FakeExport())
+        val copy = copy("abc.mp4")
+        val voice = voice("voice.m4a")
+        val project = linkingProject(copy, voice)
+
+        open.delete(project.id)
+
+        assertNull(repository.load(project.id))
+        assertFalse(copy.exists())
+        assertFalse(voice.exists())
+    }
+
+    /**
+     * The export ends with another project open (#494): that project's undo history may bring a
+     * link back, so nothing goes until it closes, which takes the deleted project's files too.
+     */
+    @Test
+    fun anExportThatEndsWithAProjectOpenLeavesTheFilesToItsLastClose() = runTest {
+        val export = FakeExport()
+        val open = OpenProjects(repository, backgroundScope, export)
+        val copy = copy("abc.mp4")
+        val voice = voice("voice.m4a")
+        val deleted = linkingProject(copy, voice)
+        val other = repository.create("Other", Format())
+        export.running.value = true
+        open.delete(deleted.id)
+
+        val editing = open.acquire(other.id)!!
+        val imported = copy("imported.mp4")
+        editing.edit { it.copy(media = listOf(linking("i", imported))) }
+        editing.undo()
+        export.running.value = false
+        runCurrent()
+
+        assertTrue(imported.exists())
+        assertTrue(copy.exists())
+        assertTrue(voice.exists())
+
+        open.release(other.id)
+
+        assertFalse(imported.exists())
+        assertFalse(copy.exists())
+        assertFalse(voice.exists())
+    }
+
+    /** The clean-up waits for the export's end outside the lock: projects open meanwhile (#494). */
+    @Test
+    fun aProjectOpensWhileTheCleanUpWaitsForTheExport() = runTest {
+        val export = FakeExport()
+        val open = OpenProjects(repository, backgroundScope, export)
+        val exported = repository.create("Exported", Format())
+        val other = repository.create("Other", Format())
+        open.acquire(exported.id)!!
+        export.running.value = true
+
+        val closing = backgroundScope.launch { open.release(exported.id) }
+        runCurrent()
+        val opening = backgroundScope.launch { open.acquire(other.id) }
+        runCurrent()
+
+        assertTrue(closing.isCompleted)
+        assertTrue(opening.isCompleted)
+    }
+
     /** A file in the copies' folder, as the importer leaves a copy there. */
     private fun copy(name: String) = File(copies.folder, name).apply { writeText(name) }
+
+    /** A file in the recordings' folder, as the recorder leaves a voiceover there. */
+    private fun voice(name: String): File {
+        recordings.folder.mkdirs()
+        return File(recordings.folder, name).apply { writeText(name) }
+    }
+
+    /** A saved project that links the shared copy [copy] and the voiceover [voice]. */
+    private suspend fun linkingProject(copy: File, voice: File): Project {
+        val project = repository.create("Shared", Format())
+        val media = listOf(linking("c", copy), linking("v", voice, recorded = true))
+        return project.copy(media = media).also { repository.save(it) }
+    }
 
     /** Media linking [file], written as `File.toURI` writes it. */
     private fun linking(id: String, file: File, recorded: Boolean = false) =
@@ -1088,6 +1235,17 @@ class ProjectRepositoryTest {
         override suspend fun upsert(entry: ProjectIndexEntry) = Unit
 
         override suspend fun delete(id: String) = Unit
+    }
+
+    /** An export that the test starts and ends through [running]. */
+    private class FakeExport : RunningExport {
+        val running = MutableStateFlow(false)
+
+        override val isRunning: Boolean get() = running.value
+
+        override suspend fun awaitEnd() {
+            running.first { !it }
+        }
     }
 
     /** A disk that writes only when the test lets it: holds its work until [runHeld]. */

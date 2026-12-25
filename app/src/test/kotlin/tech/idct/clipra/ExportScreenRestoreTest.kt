@@ -24,6 +24,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,10 +34,12 @@ import org.robolectric.annotation.Config
 import tech.idct.clipra.core.engine.export.ExportManager
 import tech.idct.clipra.core.engine.export.ExportState
 import tech.idct.clipra.core.engine.export.SavedExtra
+import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.model.export.ExportExtra
 import tech.idct.clipra.core.model.export.ExportSettings
 import tech.idct.clipra.feature.export.ExportProgressViewModel
 import tech.idct.clipra.feature.export.ExportService
+import java.io.File
 
 /**
  * The export screens after Android ended Clipra, or only its activity, and brought them back
@@ -45,6 +48,9 @@ import tech.idct.clipra.feature.export.ExportService
  * Robolectric can't render, so an export made here fails. The other states are put into the
  * [ExportManager] by reflection. Both activities share that one manager, so ending the process as
  * well means clearing it.
+ *
+ * With those helpers, it also checks through the real app that the clean-up of unlinked files is
+ * told of a running export (#494).
  */
 @RunWith(AndroidJUnit4::class)
 // A phone tall enough for the whole Saved screen, Clipra Pro's card included.
@@ -295,6 +301,31 @@ class ExportScreenRestoreTest {
 
             assertFalse(screen.shownElsewhere)
             store.clear()
+        }
+    }
+
+    /**
+     * Leaving the editor while an export runs keeps a copy no project links, which the export may
+     * still read (#494). It goes when the export ends.
+     */
+    @Test
+    fun aCopyNoProjectLinksStaysWhileAnExportRuns() {
+        openEditor()
+        val copy = File(context.filesDir, "${SharedCopies.FOLDER}/abc.mp4")
+        copy.parentFile!!.mkdirs()
+        copy.writeText("copy")
+        put(running)
+
+        back()
+        waitFor("screen:Main")
+        settle()
+        assertTrue(copy.exists())
+
+        put(ExportState.Idle)
+        // Reading a node runs the main looper.
+        compose.waitUntil(WAIT_MS) {
+            compose.onAllNodesWithTag("screen:Main").fetchSemanticsNodes().isNotEmpty() &&
+                !copy.exists()
         }
     }
 

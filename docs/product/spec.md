@@ -180,7 +180,7 @@ Screens: `Export`, `Export--4k-hevc-high`, `ExportProgress`, `ExportProgress--pa
 - Also save: cover `.jpg`, project `.otio` (phone); captions `.srt`, audio-only `.m4a`, thumbnail `.jpg`, project `.otio` (tablet).
 - Estimated size. Base H.264 bitrates at 30 fps: 720p 7.5, 1080p 12, 1440p 24, 2160p 45 Mbps. Multipliers: frame rate above 30 ×1.5; quality ×0.6 / ×1 / ×1.6; HEVC ×0.6; AV1 ×0.5. Size = bitrate × duration / 8 + about 1.3 MB of audio, with the custom bitrate in place of the preset's when it is on.
 - 4K needs a 2160p hardware encoder; the app checks before export.
-- Export renders from original media and keeps running in the background with a notification. Pause, resume, cancel.
+- Export renders from original media and keeps running in the background with a notification. Pause, resume, cancel. Deleting the project meanwhile does not stop its export.
 - When done: Saved to Gallery screen with play, Share, Open Gallery, Back to editing.
 - Free users see two ads per export (section 17).
 

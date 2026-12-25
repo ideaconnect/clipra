@@ -121,15 +121,16 @@ class ProjectRepository @Inject constructor(
      * shared to it (#338) that no other project (a duplicate) uses. A copy is known by where its
      * link points ([SharedCopies.copyAt]), so a link anywhere else is never deleted, whatever a
      * project file says. When another project can't be read, its media may be among them: they
-     * stay.
+     * stay. With [keepFiles], as while an export runs (#494), they all stay, for
+     * [deleteUnlinkedFiles] to delete later.
      */
-    suspend fun delete(id: String): Unit = withContext(io) {
+    suspend fun delete(id: String, keepFiles: Boolean = false): Unit = withContext(io) {
         val media = runCatching { files.read(id) }.getOrNull()?.media.orEmpty()
         val recorded = media.filter { it.recorded }.map { it.uri }.toSet()
         val copied = media.mapNotNull { copies.copyAt(it.uri) }.toSet()
         files.delete(id)
         index.delete(id)
-        if (recorded.isEmpty() && copied.isEmpty()) return@withContext
+        if (keepFiles || (recorded.isEmpty() && copied.isEmpty())) return@withContext
         val used = runCatching {
             files.ids().flatMap { other -> files.read(other)?.media.orEmpty() }.map { it.uri }
         }.getOrNull() ?: return@withContext
@@ -146,7 +147,8 @@ class ProjectRepository @Inject constructor(
      * Deletes Clipra's copies of shared media (#338) and the voiceovers recorded in it (#41)
      * that no saved project links (#361), as after an Undo of the import or the recording.
      * [OpenProjects] calls it once the last open project has closed: until then an undo history
-     * may bring a link back, and an import may be about to place one.
+     * may bring a link back, and an import may be about to place one. While an export runs,
+     * [OpenProjects] waits for its end too (#494).
      *
      * A file is known by where it points, as in [delete]: only plain files directly inside each
      * folder are looked at, never one in a folder below it or reached through a folder link, and
