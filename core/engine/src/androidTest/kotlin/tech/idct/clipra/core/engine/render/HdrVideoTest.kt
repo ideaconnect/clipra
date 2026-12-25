@@ -111,7 +111,7 @@ class HdrVideoTest {
      * Without this, a card with a broken box is only the HLG card again, and every test passes.
      */
     @Test
-    fun androidListsTheDolbyVisionCardAsOne() {
+    fun androidListsTheDolbyVisionCardsTracks() {
         val card = cards.single { it.name == DOLBY_VISION_CARD }
         val listed = MediaSources.read(context, card.clip.path) {
             (0 until trackCount).map { getTrackFormat(it).getString(MediaFormat.KEY_MIME) }
