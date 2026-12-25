@@ -115,6 +115,11 @@ class FaceTracksTest {
     fun theFaceIsFollowedInAnHdrVideoWithoutAProxy() = runBlocking {
         val asset = hdr(movingClip)
         val cache = MediaCache(File(root, "cache-hdr").apply { deleteRecursively() })
+        // As large as the proxy will be, so the tools find the same in both.
+        FrameReader.open(context, cache, asset).use { video ->
+            val picture = video.read(0, 1).single().picture
+            assertEquals(720 to 1280, picture.width to picture.height)
+        }
         val clip =
             Clip("v", ClipType.Video, 0, asset.durationUs, MediaRef(asset.id, 0, asset.durationUs))
         val samples = FaceTracks(context, cache).find(asset, clip)!!
