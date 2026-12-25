@@ -480,7 +480,11 @@ class ExportScreenRestoreTest {
     )
 
     private companion object {
-        const val WAIT_MS = 10_000L
+        /**
+         * After Skip, the projects open only once the onboarding flag is written to disk. On a
+         * machine with a busy disk that took up to 20 s (#499).
+         */
+        const val WAIT_MS = 60_000L
         const val SETTLE_MS = 500L
     }
 }
