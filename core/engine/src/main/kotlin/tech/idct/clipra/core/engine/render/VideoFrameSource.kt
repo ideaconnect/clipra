@@ -119,10 +119,7 @@ internal class VideoFrameSource(
     private class Decoded(val index: Int, val timeUs: Long)
 
     init {
-        val track = (0 until extractor.trackCount).first {
-            val mime = extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty()
-            mime.startsWith("video/")
-        }
+        val track = checkNotNull(extractor.videoTrack()) { "No picture in $path" }
         offset = extractor.selectTimed(context, path, track)
         val format = extractor.getTrackFormat(track)
         val rotation = format.getIntegerOrDefault(MediaFormat.KEY_ROTATION)

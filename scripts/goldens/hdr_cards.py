@@ -13,6 +13,8 @@ SDR picture of each in double precision. From it this one writes:
 - core/engine/src/androidTest/assets/golden/hdr/{hlg,pq}.mp4: the cards as an emulator can decode
   them, 8-bit H.264 with the HDR tags, four times as large (640x384, small enough to be edited
   without a proxy), a second at 30 fps.
+- core/engine/src/androidTest/assets/golden/hdr/hlg-dolby.mp4: the HLG clip as a Dolby Vision
+  file (#493), the same frames with a dvvC box in their sample entry.
 
 Needs ffmpeg with libx264 on the PATH and nothing outside Python's standard library. The script
 used was clipra-desktop's at 9a778ec.
@@ -20,6 +22,7 @@ used was clipra-desktop's at 9a778ec.
 
 import importlib.util
 import os
+import struct
 import subprocess
 import sys
 
@@ -93,6 +96,30 @@ def clip(desktop, transfer):
     )
 
 
+def dolby(source, target):
+    """source, a card's clip, as a Dolby Vision file: profile 9, whose base layer is H.264 in HLG."""
+    with open(source, "rb") as f:
+        data = bytearray(f.read())
+    # Version 1.0, profile 9, level 2, a base layer and nothing else, compatible with HLG (4).
+    record = bytes([1, 0, 9 << 1, 2 << 3 | 1, 4 << 4]) + bytes(19)
+    box = struct.pack(">I4s", 8 + len(record), b"dvvC") + record
+    # The box goes to the end of the sample entry, and every box around it grows.
+    at = 0
+    for name in (b"moov", b"trak", b"mdia", b"minf", b"stbl", b"stsd", b"avc1"):
+        at = data.index(name, at)
+        size = struct.unpack_from(">I", data, at - 4)[0]
+        struct.pack_into(">I", data, at - 4, size + len(box))
+    end = at - 4 + size
+    # The frames come after the moov box, so they move.
+    table = data.index(b"stco", end)
+    for i in range(struct.unpack_from(">I", data, table + 8)[0]):
+        offset = struct.unpack_from(">I", data, table + 12 + 4 * i)[0]
+        struct.pack_into(">I", data, table + 12 + 4 * i, offset + len(box))
+    data[end:end] = box
+    with open(target, "wb") as f:
+        f.write(data)
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -102,6 +129,7 @@ def main():
     os.makedirs(ASSETS, exist_ok=True)
     for transfer in TAGS:
         clip(desktop, transfer)
+    dolby(os.path.join(ASSETS, "hlg.mp4"), os.path.join(ASSETS, "hlg-dolby.mp4"))
 
 
 if __name__ == "__main__":
