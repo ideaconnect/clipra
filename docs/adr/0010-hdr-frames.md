@@ -21,12 +21,12 @@ So the tools failed on every HDR video without a proxy: for good at 720p or less
 - **Stills go by the same rule** (`Thumbnails`), where 0009 asked only whether the file is HDR. A Dolby Vision video over SDR gets its thumbnail and filmstrip.
 
 ### Rejected
-- **A proxy for every HDR video, and the tools wait for it.** Everyone who asks would have to wait, a person on Follow face and the export too, and a proxy that can't be made would never come. It is slower as well: on the Android 17 emulator a 3 s HLG clip in 1080p was steadied from the original in 2.8 s, where making its proxy took 4.7 s and steadying from that 1.5 s. And small HDR clips would play from an encoded copy.
+- **A proxy for every HDR video, and the tools wait for it.** Everyone who asks would have to wait, a person on Follow face and the export too, and a proxy that can't be made would never come. It is slower as well: with a draft of this reader on the Android 17 emulator, a 3 s HLG clip in 1080p was steadied from the original in 2.8 s, where making its proxy took 4.7 s and steadying from that 1.5 s. And small HDR clips would play from an encoded copy.
 - **A new retriever for each batch of frames.** It starts at the key frame again and stops at the same frame.
 - **SDR videos through the new reader too.** One path instead of two, but it changes what works today on every phone.
 
 ## Consequences
-- The tools find the same in an HDR original as in its proxy. For a 1080p clip on the Android 17 emulator, against the same clip in SDR: the camera's path was 1.0 px of 720 off from either, and the face 2.1 % of the frame from the original and 2.0 % from the proxy.
+- The tools find much the same in an HDR original as in its proxy. Measured with that draft for a 1080p clip, against the same clip in SDR: the camera's path was 1.0 px of 720 off from either, and the face 2.1 % of the frame from the original and 2.0 % from the proxy.
 - The tools now hold a decoder and a GL context of the app's own while they read such a file, where the retriever's decoder is the system's.
 - CI only compiles the tests that read real videos (`HdrAnalysisTest`, `FaceTracksTest`). They have to be run on Android 17: Android 10's retriever reads HDR videos to the end, so there they pass without this decision too.
 - **Not known:** whether a real phone's retriever stops as well, Android 11 to 16, and 10-bit files, which the emulators can't decode.
