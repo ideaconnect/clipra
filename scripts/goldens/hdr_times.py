@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Makes the short clips whose frame times, turn and edit lists Clipra has to keep (#436, #437).
+"""Makes the short clips whose frame times, turn and edit lists Clipra has to keep (#436, #437,
+#495).
 
     python3 scripts/goldens/hdr_times.py
 
-Writes core/engine/src/androidTest/assets/golden/hdr/{late,trimmed,film,portrait}.mp4: about three
-seconds of H.264 with HLG's tags, 320x180, a key frame a second, small enough to be edited without
-a proxy.
+Writes core/engine/src/androidTest/assets/golden/hdr/{late,trimmed,film,portrait,open-groups}.mp4:
+about three seconds with HLG's tags, 320x180, a key frame a second, small enough to be edited without
+a proxy. The last one is HEVC, the others H.264.
 
 - late.mp4: 90 frames at uneven times around 30.06 fps, as phones record them, the first one 0.4 s
   after the start of the AAC sound. `HdrProxyTest` has the same formula for the times.
@@ -14,9 +15,11 @@ a proxy.
 - film.mp4: 70 frames at 23.976 fps without sound. The last one is at 259008.75 ticks of 1/90000 s,
   which a muxer that counts in those rounds up, to just after the frame.
 - portrait.mp4: stored lying and turned upright by its matrix, light above and dark below.
+- open-groups.mp4: 90 frames at 30 fps without sound, in open groups of pictures: the two frames
+  ahead of each key frame but the first come after it in the file, and refer to the group before.
 
-Every frame of the first three is one grey of its own, far from its neighbours' greys, so a picture
-says whether it is the right frame.
+Every frame of these but portrait.mp4 is one grey of its own, far from its neighbours' greys, so a
+picture says whether it is the right frame.
 
 And golden/edits/{untouched,cut,cut-behind-key,late-sound,cut-both-ends,late-cut-sound,
 late-cut-picture,late-picture,late-picture-silent,late-both,late-cut-both,leading-cut,leading}.mp4:
@@ -200,6 +203,13 @@ def main():
         ffmpeg(
             *picture(GREYS, "24000/1001"), *ENCODE, "-frames:v", "70",
             "-video_track_timescale", "24000", os.path.join(ASSETS, "film.mp4"),
+        )
+        ffmpeg(
+            *picture(GREYS), "-c:v", "libx265", "-preset", "slow", "-crf", "10",
+            "-x265-params", "open-gop=1:keyint=30:min-keyint=30:scenecut=0:bframes=2:b-adapt=0:"
+            "b-pyramid=0:info=0:log-level=error:range=limited:colorprim=bt2020:"
+            "transfer=arib-std-b67:colormatrix=bt2020nc",
+            "-tag:v", "hvc1", "-pix_fmt", "yuv420p", os.path.join(ASSETS, "open-groups.mp4"),
         )
         # Turned 90 degrees to the left when shown, so the right side is on top.
         ffmpeg(*picture("geq=lum='if(gt(X,W/2),180,70)':cb=128:cr=128"), *ENCODE, "-t", "1", whole)
