@@ -545,7 +545,8 @@ data class SetTranscripts(val transcripts: List<Transcript>, val options: Captio
  * Plays a clip at [speed] (#22): a constant speed or a ramp, forwards or reversed, with its pitch
  * kept. The clip's length follows from its media, and the clips after it on its layer (with
  * their linked partners) move to keep their places after it. Its linked captions keep every
- * word where it is heard (#309).
+ * word where it is heard (#309). A change that would put two clips of a layer on top of each
+ * other is refused (#497).
  */
 data class SetSpeed(val clipId: String, val speed: Speed) : EditCommand {
     override fun apply(project: Project): Project {
@@ -591,10 +592,10 @@ data class SetSpeed(val clipId: String, val speed: Speed) : EditCommand {
             .map { it.retimed(clip, changed.first()) }
         val withPartners = later + later.flatMap { project.linkedChain(it) } - ids -
             captions.map { it.id }.toSet()
-        // Make room first when the clip gets longer; close up after when it gets shorter.
+        // Make room first when the clip gets longer; close up after when it gets shorter. A
+        // longer clip can still land on a moved one, so it is placed like the captions (#497).
         return if (delta > 0) {
-            changed.fold(project.shiftClips(withPartners, delta)) { p, c -> p.replaceClip(c) }
-                .placeClips(captions)
+            project.shiftClips(withPartners, delta).placeClips(changed + captions)
         } else {
             changed.fold(project) { p, c -> p.replaceClip(c) }.placeClips(captions)
                 .shiftClips(withPartners, delta)
