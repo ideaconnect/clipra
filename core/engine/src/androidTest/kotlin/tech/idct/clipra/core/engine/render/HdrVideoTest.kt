@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Matrix
+import android.media.MediaFormat
 import android.net.Uri
 import android.opengl.GLES20
 import android.os.Build
@@ -55,8 +56,9 @@ import kotlin.math.abs
 
 /**
  * HDR videos (#429, ADR 0009) as the compositor draws them: clipra-desktop's HLG and PQ test
- * cards, 40 patches of colour and a grey ramp, as 8-bit H.264 with their HDR tags.
- * `scripts/goldens/hdr_cards.py` made `golden/hdr` and says how to make it again.
+ * cards, 40 patches of colour and a grey ramp, as 8-bit H.264 with their HDR tags, and the HLG
+ * one again as a Dolby Vision file (#493). `scripts/goldens/hdr_cards.py` made `golden/hdr` and
+ * says how to make it again.
  *
  * An emulator turns every video into RGB with BT.601's matrix, whatever its tags say, and rounds
  * it to 8 bits, which HLG and PQ stretch several times over in the highlights. So nothing here is
@@ -77,8 +79,8 @@ class HdrVideoTest {
     private val callbackThread = HandlerThread("hdr-video").apply { start() }
     private val handler = Handler(callbackThread.looper)
 
-    /** One of the cards: its clip, BT.2020 with [transfer]. */
-    private class Card(val transfer: HdrTransfer, val clip: File)
+    /** One of the cards, [name]: its clip, BT.2020 with [transfer]. */
+    private class Card(val name: String, val transfer: HdrTransfer, val clip: File)
 
     private lateinit var cards: List<Card>
 
@@ -86,12 +88,16 @@ class HdrVideoTest {
     fun copyCards() {
         dir.deleteRecursively()
         dir.mkdirs()
-        cards = listOf(HdrTransfer.Hlg to "hlg", HdrTransfer.Pq to "pq").map { (transfer, name) ->
+        cards = listOf(
+            "hlg" to HdrTransfer.Hlg,
+            "pq" to HdrTransfer.Pq,
+            DOLBY_VISION_CARD to HdrTransfer.Hlg,
+        ).map { (name, transfer) ->
             val clip = File(dir, "$name.mp4")
             instrumentation.context.assets.open("golden/hdr/$name.mp4").use { input ->
                 clip.outputStream().use { input.copyTo(it) }
             }
-            Card(transfer, clip)
+            Card(name, transfer, clip)
         }
     }
 
@@ -100,21 +106,39 @@ class HdrVideoTest {
         callbackThread.quitSafely()
     }
 
+    /**
+     * From Android 11 on, the Dolby Vision card is listed with two tracks over the same frames.
+     * Without this, a card with a broken box is only the HLG card again, and every test passes.
+     */
+    @Test
+    fun androidListsTheDolbyVisionCardAsOne() {
+        val card = cards.single { it.name == DOLBY_VISION_CARD }
+        val listed = MediaSources.read(context, card.clip.path) {
+            (0 until trackCount).map { getTrackFormat(it).getString(MediaFormat.KEY_MIME) }
+        }
+        val dolbyVision = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            listOf(MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION)
+        } else {
+            emptyList()
+        }
+        assertEquals(dolbyVision + MediaFormat.MIMETYPE_VIDEO_AVC, listed)
+    }
+
     @Test
     fun theProgramsDrawWhatToneMappingSays() {
         for (card in cards) {
             withVideo(card.clip) { video ->
                 val hdr = HdrSignal(card.transfer, bt2020 = true)
-                assertEquals(hdr, video.hdr)
+                assertEquals(card.name, hdr, video.hdr)
                 val plain = drawn { drawWith(Shaders.CLIP_EXTERNAL, video) }
                 val drawer = VideoFrameDrawer()
                 val drawnHdr = drawn { drawer.draw(video) }
                 drawer.release()
-                assertToneMapped("${card.transfer}, drawn", plain, hdr, drawnHdr)
+                assertToneMapped("${card.name}, drawn", plain, hdr, drawnHdr)
                 // The cards are BT.2020's; the same signal in a file that names BT.709.
                 val own = HdrSignal(card.transfer, bt2020 = false)
                 val drawnOwn = drawn { drawWith(Shaders.toneMapped(own), video) }
-                assertToneMapped("${card.transfer} in BT.709, drawn", plain, own, drawnOwn)
+                assertToneMapped("${card.name} in BT.709, drawn", plain, own, drawnOwn)
             }
         }
     }
@@ -141,7 +165,7 @@ class HdrVideoTest {
                     layers = listOf(RenderLayer(clips = listOf(clip))),
                 )
                 val still = Offscreen.render(context, timeline, DURATION_US / 2)
-                val what = "${card.transfer}, a still ${if (reverse) "reversed" else "forwards"}"
+                val what = "${card.name}, a still ${if (reverse) "reversed" else "forwards"}"
                 assertToneMapped(what, plain, HdrSignal(card.transfer), still)
             }
         }
@@ -154,13 +178,13 @@ class HdrVideoTest {
         for (card in cards) {
             val project = project(card, reversed = listOf(true))
             val clip = project.layers.single().clips.single()
-            assertTrue(ReversedVideos(context, cache).prepare(project, clip))
+            assertTrue(card.name, ReversedVideos(context, cache).prepare(project, clip))
             val resolver = ProjectMediaResolver(context, cache, forExport = false, maxImageSide = 1)
             val timeline = ProjectRender.timeline(project, resolver, WIDTH, HEIGHT)
             val copy = File(timeline.layers.single().clips.single().reversedVideoPath!!)
             withVideo(copy) { assertNull(it.hdr) }
             val shown = Offscreen.render(context, timeline, DURATION_US / 2)
-            val what = "${card.transfer}, the reversed copy"
+            val what = "${card.name}, the reversed copy"
             val hdr = HdrSignal(card.transfer)
             assertToneMapped(what, plainFrame(card.clip), hdr, shown, WHOLE, ENCODED_SPOTS, ENCODED)
         }
@@ -182,7 +206,7 @@ class HdrVideoTest {
             for (reversed in listOf(false, true)) {
                 val timeUs = if (reversed) DURATION_US * 3 / 2 else DURATION_US / 2
                 val frame = plainFrame(exported.file, timeUs)
-                val what = "${card.transfer}, exported ${if (reversed) "reversed" else "forwards"}"
+                val what = "${card.name}, exported ${if (reversed) "reversed" else "forwards"}"
                 assertToneMapped(what, plain, hdr, frame, place, ENCODED_SPOTS, ENCODED)
             }
             exported.file.delete()
@@ -193,11 +217,11 @@ class HdrVideoTest {
     @Test
     fun theProxyIsToneMappedOnce() = runBlocking {
         for (card in cards) {
-            val proxy = File(dir, "proxy-${card.transfer}.mp4")
+            val proxy = File(dir, "proxy-${card.name}.mp4")
             ProxyGenerator.generate(context, Uri.fromFile(card.clip), proxy)
             withVideo(proxy) { assertNull(it.hdr) }
             assertToneMapped(
-                "${card.transfer}, the proxy",
+                "${card.name}, the proxy",
                 plainFrame(card.clip),
                 HdrSignal(card.transfer),
                 plainFrame(proxy),
@@ -218,7 +242,7 @@ class HdrVideoTest {
             val hdr = HdrSignal(card.transfer)
             for (exact in listOf(false, true)) {
                 val still = Thumbnails.still(context, asset, cache, 500_000, WIDTH, exact)!!
-                assertToneMapped("${card.transfer}, a still, exact: $exact", plain, hdr, still)
+                assertToneMapped("${card.name}, a still, exact: $exact", plain, hdr, still)
             }
             // JPEG files: the ramp's steps are too narrow in the filmstrip's.
             val thumbnail = Thumbnails.thumbnail(context, asset, cache)!!
@@ -226,7 +250,7 @@ class HdrVideoTest {
             for ((file, spots) in listOf(thumbnail to ENCODED_SPOTS, tile to PATCHES.take(10))) {
                 val picture = BitmapFactory.decodeFile(file.path)
                 assertToneMapped(
-                    "${card.transfer}, ${file.parentFile!!.name}",
+                    "${card.name}, ${file.parentFile!!.name}",
                     plain,
                     hdr,
                     picture,
@@ -368,6 +392,7 @@ class HdrVideoTest {
 
     private companion object {
         const val TAG = "HdrVideo"
+        const val DOLBY_VISION_CARD = "hlg-dolby"
 
         /** The clips' size, and the card's in them. */
         const val WIDTH = 640
