@@ -37,7 +37,7 @@ object Thumbnails {
      * to 64 at once, and a phone has only a few. A coroutine lock, so the ones that wait hold no
      * thread.
      */
-    private val drawnStills = Mutex()
+    private val hdrStills = Mutex()
 
     /** The cached thumbnail of [asset], made on first use; null for sound or unreadable media. */
     suspend fun thumbnail(context: Context, asset: MediaAsset, cache: MediaCache): File? =
@@ -230,7 +230,7 @@ object Thumbnails {
             val shownUs = maxOf(timeUs, fromUs)
             return retrieved(context, uri, shownUs, offset, width, height, exact)
         }
-        return drawnStills.withLock {
+        return hdrStills.withLock {
             try {
                 VideoStills.draw(context, source, timeUs, exact, width, height)
             } catch (e: Exception) {
