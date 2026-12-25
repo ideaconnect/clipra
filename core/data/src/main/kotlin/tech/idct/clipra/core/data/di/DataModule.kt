@@ -49,7 +49,8 @@ object DataModule {
     /**
      * Copies of shared media Clipra can't keep access to (#338): app storage, kept when the cache
      * is cleared, as recordings are; deleted with the last project that uses them, and once no
-     * project links them when the last open project closes (#361).
+     * project links them when the last open project closes (#361). Neither happens while an
+     * export runs: they stay until it has ended (#494).
      */
     @Provides
     @Singleton

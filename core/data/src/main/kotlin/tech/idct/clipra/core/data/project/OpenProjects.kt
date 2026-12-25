@@ -2,10 +2,12 @@ package tech.idct.clipra.core.data.project
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import tech.idct.clipra.core.data.di.ApplicationScope
+import tech.idct.clipra.core.model.export.RunningExport
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -24,6 +26,7 @@ import javax.inject.Singleton
 class OpenProjects @Inject constructor(
     private val repository: ProjectRepository,
     @param:ApplicationScope private val scope: CoroutineScope,
+    private val export: RunningExport = RunningExport.None,
 ) {
     private val mutex = Mutex()
     private val open = HashMap<String, Entry>()
@@ -51,6 +54,10 @@ class OpenProjects @Inject constructor(
      * [acquire] takes, so a project opened meanwhile waits, and a project closing at the same
      * time can't save its last edits after the links were read. Runs to the end even when its
      * caller's coroutine is cancelled, as a stopped transcription's `finally` is (#416).
+     *
+     * While an export runs, nothing is deleted, since the export may still read it (#494). The
+     * clean-up then runs by itself when the export ends, if no project is open at that moment;
+     * otherwise the release that closes the last open project does it, as ever.
      */
     suspend fun release(id: String) {
         withContext(NonCancellable) { releaseNow(id) }
@@ -64,7 +71,7 @@ class OpenProjects @Inject constructor(
             for ((key, unused) in open.entries.toList()) {
                 if (unused.users == 0 && unused.session.close()) open.remove(key)
             }
-            if (open.isEmpty()) repository.deleteUnlinkedFiles()
+            cleanUp()
         }
     }
 
@@ -72,11 +79,30 @@ class OpenProjects @Inject constructor(
      * Deletes project [id] ([ProjectRepository.delete]), as Home's Delete does. Its session, if
      * it is open, is dropped first without saving (#402): a session kept open because it couldn't
      * be saved, or one a transcription still holds, would otherwise write the project back.
+     * While an export runs, the project's recordings and copies stay, since the export may
+     * still read them (#494): the clean-up [release] describes deletes them, at the export's end
+     * or later.
      */
     suspend fun delete(id: String) {
         mutex.withLock {
             open.remove(id)?.session?.discard()
-            repository.delete(id)
+            val exporting = export.isRunning
+            repository.delete(id, keepFiles = exporting)
+            if (exporting) cleanUpAfterExport()
+        }
+    }
+
+    /** The clean-up of [release]. Called under [mutex]. */
+    private suspend fun cleanUp() {
+        if (open.isNotEmpty()) return
+        if (export.isRunning) cleanUpAfterExport() else repository.deleteUnlinkedFiles()
+    }
+
+    /** Waits for the export's end outside [mutex], so that projects open meanwhile. */
+    private fun cleanUpAfterExport() {
+        scope.launch {
+            export.awaitEnd()
+            mutex.withLock { cleanUp() }
         }
     }
 

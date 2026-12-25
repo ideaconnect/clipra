@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -33,6 +34,7 @@ import tech.idct.clipra.core.model.Srt
 import tech.idct.clipra.core.model.export.CaptionMode
 import tech.idct.clipra.core.model.export.ExportSettings
 import tech.idct.clipra.core.model.export.ExportWork
+import tech.idct.clipra.core.model.export.RunningExport
 import tech.idct.clipra.core.model.export.TimeLeft
 import java.text.Normalizer
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -107,7 +109,7 @@ enum class ExportEvent { Started, Finished, Failed, Cancelled }
 class ExportManager internal constructor(
     private val steps: ExportSteps,
     private val scope: CoroutineScope,
-) {
+) : RunningExport {
     @Inject
     constructor(
         @ApplicationContext context: Context,
@@ -140,6 +142,12 @@ class ExportManager internal constructor(
 
     fun setProgressScreenVisible(visible: Boolean) {
         progressVisible.value = visible
+    }
+
+    override val isRunning: Boolean get() = mutableState.value is ExportState.Running
+
+    override suspend fun awaitEnd() {
+        state.first { it !is ExportState.Running }
     }
 
     fun start(project: Project, settings: ExportSettings) {
