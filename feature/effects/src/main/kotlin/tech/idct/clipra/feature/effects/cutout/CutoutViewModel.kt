@@ -39,6 +39,9 @@ sealed interface PersonSearch {
     data object Found : PersonSearch
 
     data object NotFound : PersonSearch
+
+    /** The media couldn't be read (#500); [CutoutViewModel.retry] searches it again. */
+    data object Failed : PersonSearch
 }
 
 /**
@@ -97,7 +100,8 @@ class CutoutViewModel @Inject constructor(
                 cutouts.progress,
                 mediaCache.voiceVersion,
                 original,
-            ) { session, progress, _, picture ->
+                cutouts.failed,
+            ) { session, progress, _, picture, failed ->
                 val project = session.project
                 val current = clipId?.let { project.findClip(it)?.second }
                 val asset = current?.let { assetOf(project, it) }
@@ -108,7 +112,11 @@ class CutoutViewModel @Inject constructor(
                         ?: withContext(Dispatchers.IO) { cutouts.masks(asset) }?.let { masks ->
                             if (masks.found) PersonSearch.Found else PersonSearch.NotFound
                         }
-                        ?: PersonSearch.Finding(0f)
+                        ?: if (asset.id in failed) {
+                            PersonSearch.Failed
+                        } else {
+                            PersonSearch.Finding(0f)
+                        }
                 }
                 CutoutUiState(project, current, loaded = true, search = search, original = picture)
             }.collect { mutableState.value = it }
@@ -146,6 +154,13 @@ class CutoutViewModel @Inject constructor(
             set(cutout.copy(key = null))
             state.value.project?.let { project -> assetOf(project, clip) }?.let(cutouts::request)
         }
+    }
+
+    /** Searches the clip's media again after the search failed. */
+    fun retry() {
+        val project = state.value.project ?: return
+        val clip = state.value.clip ?: return
+        assetOf(project, clip)?.let(cutouts::request)
     }
 
     /**

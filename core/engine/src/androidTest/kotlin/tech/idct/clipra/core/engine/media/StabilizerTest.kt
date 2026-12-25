@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -138,6 +139,24 @@ class StabilizerTest {
         val after = shakeOf(MediaInspector.inspect(context, Uri.fromFile(exported)))
         Log.i(TAG, "mean |dx| per frame: shaken $before, exported $after")
         assertTrue("shaken $before, exported $after", after < before * STEADIED)
+    }
+
+    /** An analysis that works after one that failed, as an export's may, takes that back (#500). */
+    @Test
+    fun anAnalysisThatWorksAfterAFailureIsNoLongerFailed() = runBlocking {
+        val video = clip(Clip("p", ClipType.Photo, 0, 1_000_000, MediaRef("portrait", 0, 0)))
+        val asset = MediaInspector.inspect(context, Uri.fromFile(video))
+        val cache = MediaCache(File(root, "again").apply { deleteRecursively() })
+        val stabilizer = Stabilizer(context, cache)
+        val away = File(root, "away.mp4")
+
+        assertTrue(video.renameTo(away))
+        assertFalse(stabilizer.prepare(asset))
+        assertEquals(setOf(asset.id), stabilizer.failed.value)
+
+        assertTrue(away.renameTo(video))
+        assertTrue(stabilizer.prepare(asset))
+        assertEquals(emptySet<String>(), stabilizer.failed.value)
     }
 
     /** How far [asset]'s picture moves across from frame to frame, on average, in widths. */

@@ -173,6 +173,9 @@
     <string name="effects_cutout_finding">Szukanie osób %1$d%%</string>
     <string name="effects_cutout_found">Znaleziono osobę</string>
     <string name="effects_cutout_not_found">Nie znaleziono osoby</string>
+    <string name="effects_cutout_failed">Nie udało się znaleźć osób</string>
+    <string name="effects_cutout_failed_message">Nie udało się odczytać tego klipu, by znaleźć w nim osoby.</string>
+    <string name="effects_cutout_retry">Spróbuj ponownie</string>
     <string name="effects_cutout_behind">Za postacią pokaż</string>
     <string name="effects_cutout_layer_below">Warstwa</string>
     <string name="effects_cutout_blur">Rozmycie</string>

@@ -167,6 +167,9 @@
     <string name="effects_cutout_finding">Finding people %1$d%%</string>
     <string name="effects_cutout_found">Person found</string>
     <string name="effects_cutout_not_found">No person found</string>
+    <string name="effects_cutout_failed">Couldn\'t find people</string>
+    <string name="effects_cutout_failed_message">Couldn\'t read this clip to find people in it.</string>
+    <string name="effects_cutout_retry">Try again</string>
     <string name="effects_cutout_behind">Show behind the subject</string>
     <string name="effects_cutout_layer_below">Layer below</string>
     <string name="effects_cutout_blur">Blur</string>

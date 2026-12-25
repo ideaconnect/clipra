@@ -67,6 +67,7 @@ internal fun CutoutDestination(onDone: () -> Unit, viewModel: CutoutViewModel = 
                 viewModel.setChroma(it)
             },
             onPick = viewModel::pickAt,
+            onRetry = viewModel::retry,
         ),
         preview = {
             VideoSurface(

@@ -703,8 +703,10 @@ class EditorViewModel @Inject constructor(
      * the background unless it is known.
      */
     fun setStabilize(clipId: String, stabilization: Stabilization?) {
+        val wasOff = state.value.project?.findClip(clipId)?.second?.stabilize == null
         edit(SetStabilize(clipId, stabilization))
-        if (stabilization != null) {
+        // Not at a change of the strength, which would try a failed analysis again (#500).
+        if (stabilization != null && wasOff) {
             mediaOf(clipId)?.let { appScope.launch(Dispatchers.IO) { stabilizer.request(it) } }
         }
     }
