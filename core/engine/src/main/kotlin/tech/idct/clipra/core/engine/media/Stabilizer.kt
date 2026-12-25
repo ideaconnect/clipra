@@ -2,8 +2,6 @@ package tech.idct.clipra.core.engine.media
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.media.MediaMetadataRetriever
-import android.net.Uri
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -155,26 +153,9 @@ class Stabilizer @Inject constructor(
             }
         }
 
-    private fun analyse(asset: MediaAsset, stopped: () -> Boolean): CameraMotion? {
-        val retriever = MediaMetadataRetriever()
-        try {
-            val proxy = cache.proxy(asset.id)
-            val source = if (proxy.exists()) proxy.path else asset.uri
-            if (proxy.exists()) {
-                retriever.setDataSource(proxy.path)
-            } else {
-                retriever.setDataSource(context, Uri.parse(asset.uri))
-            }
-            val count = retriever
-                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
-                ?.toIntOrNull()?.takeIf { it > 1 } ?: return null
-            val frameTimes = FrameTimes.of(context, source)
-            val durationUs = retriever
-                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toLongOrNull()?.times(1_000)?.takeIf { it > 0 } ?: return null
-            val params = MediaMetadataRetriever.BitmapParams().apply {
-                preferredConfig = Bitmap.Config.ARGB_8888
-            }
+    private fun analyse(asset: MediaAsset, stopped: () -> Boolean): CameraMotion? =
+        FrameReader.open(context, cache, asset).use { video ->
+            val count = video.count.takeIf { it > 1 } ?: return null
             // Frames are decoded in order; each batch is prepared and its steps estimated on
             // every core, an estimator per thread.
             val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, MAX_THREADS)
@@ -187,19 +168,13 @@ class Stabilizer @Inject constructor(
             try {
                 while (index < count) {
                     if (stopped()) return null
-                    val batch = minOf(BATCH, count - index)
-                    val frames = retriever.getFramesAtIndex(index, batch, params)
+                    val frames = video.read(index, BATCH)
                     val prepared = frames.map { frame ->
                         pool.submit<MotionEstimator.Prepared> {
-                            val picture = upright(frame, asset)
-                            estimators.get()!!.prepare(gray(picture)).also {
-                                if (picture !== frame) picture.recycle()
-                                frame.recycle()
-                            }
+                            estimators.get()!!.prepare(gray(frame.picture))
+                                .also { frame.picture.recycle() }
                         }
                     }.map { it.get() }
-                    aspect = prepared.first().picture.width.toFloat() /
-                        prepared.first().picture.height
                     val motions = prepared.mapIndexed { i, frame ->
                         val before = if (i == 0) previous else prepared[i - 1]
                         pool.submit<Motion?> {
@@ -207,10 +182,7 @@ class Stabilizer @Inject constructor(
                         }
                     }.map { it.get() }
                     motions.forEachIndexed { i, motion ->
-                        val timeUs = frameTimes.at(
-                            index + i,
-                            (index + i).toLong() * durationUs / count,
-                        )
+                        val timeUs = frames[i].timeUs
                         val width = prepared[i].picture.width
                         steps += if (motion == null) {
                             CameraStep(timeUs, 0f, 0f, 0f, 1f)
@@ -224,18 +196,19 @@ class Stabilizer @Inject constructor(
                             )
                         }
                     }
-                    previous = prepared.last()
-                    index += batch
+                    prepared.lastOrNull()?.let {
+                        previous = it
+                        aspect = it.picture.width.toFloat() / it.picture.height
+                    }
+                    index = minOf(index + BATCH, count)
                     working.update { it + (asset.id to index.toFloat() / count) }
                 }
             } finally {
                 pool.shutdownNow()
             }
-            return CameraMotion(aspect, steps)
-        } finally {
-            retriever.release()
+            // A decoder can end without an error and without a picture.
+            CameraMotion(aspect, steps).takeIf { steps.size > 1 }
         }
-    }
 
     /** [picture] as grey at [ANALYSIS_WIDTH] wide. */
     private fun gray(picture: Bitmap): Gray {

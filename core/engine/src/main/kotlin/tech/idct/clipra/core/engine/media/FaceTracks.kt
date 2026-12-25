@@ -3,7 +3,6 @@ package tech.idct.clipra.core.engine.media
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import dagger.hilt.android.qualifiers.ApplicationContext
 import tech.idct.clipra.core.model.Clip
@@ -67,52 +66,32 @@ class FaceTracks @Inject constructor(
             val box = FaceTracking.follow(listOf(seen), 0, near)[0]
             return listOf(FaceSample(0, box))
         }
-        val retriever = MediaMetadataRetriever()
-        try {
-            val proxy = cache.proxy(asset.id)
-            if (proxy.exists()) {
-                retriever.setDataSource(proxy.path)
-            } else {
-                retriever.setDataSource(context, Uri.parse(asset.uri))
-            }
-            val frameTimes = FrameTimes.of(context, if (proxy.exists()) proxy.path else asset.uri)
-            val count = retriever
-                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
-                ?.toIntOrNull()?.takeIf { it > 0 } ?: return null
-            val durationUs = retriever
-                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toLongOrNull()?.times(1_000)?.takeIf { it > 0 } ?: return null
+        FrameReader.open(context, cache, asset).use { video ->
+            if (video.count == 0) return null
             // The frame each sample shows (any speed, forwards or reversed).
             val times = (0 until clip.durationUs step FaceTracking.SAMPLE_US).toList()
-            val wanted = times.map { timeUs ->
-                val mediaUs = clip.mediaTimeAt(timeUs) ?: 0
-                val even = (mediaUs * count / durationUs).toInt()
-                frameTimes.nearest(mediaUs, even).coerceIn(0, count - 1)
-            }
+            val wanted = times.map { video.nearest(clip.mediaTimeAt(it) ?: 0) }
             // Decoded in order, a few at a time, which is far quicker than seeking each.
             val faces = HashMap<Int, List<Face>>()
             val needed = wanted.toSortedSet()
-            val params = MediaMetadataRetriever.BitmapParams().apply {
-                preferredConfig = Bitmap.Config.ARGB_8888
-            }
             var index = needed.first()
             val lastIndex = needed.last()
             while (index <= lastIndex) {
                 if (stopped()) return null
-                val batch = minOf(BATCH, lastIndex - index + 1)
-                retriever.getFramesAtIndex(index, batch, params).forEachIndexed { i, frame ->
-                    if (index + i in needed) {
-                        val picture = upright(frame, asset)
+                for (frame in video.read(index, minOf(BATCH, lastIndex - index + 1))) {
+                    val picture = frame.picture
+                    if (frame.index in needed) {
                         val small = shrink(picture)
-                        faces[index + i] = detect(detector, picture, small, near)
+                        faces[frame.index] = detect(detector, picture, small, near)
                         if (small !== picture) small.recycle()
-                        if (picture !== frame) picture.recycle()
                     }
-                    frame.recycle()
+                    picture.recycle()
                 }
-                index += batch
+                index += BATCH
                 onProgress(needed.headSet(index).size.toFloat() / needed.size)
             }
+            // A decoder can end without an error and without a picture.
+            if (faces.isEmpty()) return null
             onProgress(1f)
             val anchor = times.indices.minByOrNull { abs(times[it] - atUs) } ?: 0
             val picked = FaceTracking.follow(
@@ -132,8 +111,6 @@ class FaceTracks @Inject constructor(
                 }
                 FaceSample(timeUs, shown)
             }
-        } finally {
-            retriever.release()
         }
     }
 

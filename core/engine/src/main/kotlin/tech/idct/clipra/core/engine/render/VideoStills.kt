@@ -7,9 +7,10 @@ import tech.idct.clipra.core.model.Size
 import kotlin.math.roundToInt
 
 /**
- * Stills of a video file drawn by the compositor, for HDR videos (ADR 0009, point 5): the system's
- * retriever gives their signal as it is on Android 10 and converts it in its own way from Android
- * 11 on, and this is the picture the preview and the export show.
+ * Stills of a video file drawn by the compositor, for videos the system's retriever doesn't read
+ * as Clipra does ([retrieverReads]). Of HDR ones (ADR 0009, point 5) it gives the signal as it is
+ * on Android 10 and converts it in its own way from Android 11 on, and this is the picture the
+ * preview and the export show.
  */
 internal object VideoStills {
     /** Half of a frame at this rate is how early a frame may show. */

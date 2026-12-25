@@ -15,6 +15,8 @@ SDR picture of each in double precision. From it this one writes:
   without a proxy), a second at 30 fps.
 - core/engine/src/androidTest/assets/golden/hdr/hlg-dolby.mp4: the HLG clip as a Dolby Vision
   file (#493), the same frames with a dvvC box in their sample entry.
+- core/engine/src/androidTest/assets/golden/hdr/sdr-dolby.mp4: a Dolby Vision file whose base layer
+  is SDR (#495): the HLG card's code values again, tagged BT.709.
 
 Needs ffmpeg with libx264 on the PATH and nothing outside Python's standard library. The script
 used was clipra-desktop's at 9a778ec.
@@ -30,7 +32,12 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")
 TABLE = os.path.join(ROOT, "core/model/src/test/resources/hdr-to-sdr.tsv")
 ASSETS = os.path.join(ROOT, "core/engine/src/androidTest/assets/golden/hdr")
 SCALE, FRAMES, FPS = 4, 30, 30
-TAGS = {"hlg": "arib-std-b67", "pq": "smpte2084"}
+# Primaries, transfer and matrix, as ffmpeg names them.
+TAGS = {
+    "hlg": ("bt2020", "arib-std-b67", "bt2020nc"),
+    "pq": ("bt2020", "smpte2084", "bt2020nc"),
+}
+SDR = ("bt709", "bt709", "bt709")
 
 
 def load(path):
@@ -74,34 +81,36 @@ def table(desktop):
         f.write("\n".join(lines) + "\n")
 
 
-def clip(desktop, transfer):
+def clip(desktop, transfer, tags, target):
+    """The [transfer] card's code values as a clip tagged with [tags]."""
     planes = [[[(v + 2) // 4 for v in row] for row in plane] for plane in desktop.card(transfer)]
     frame = b"".join(
         bytes(v for v in row for _ in range(SCALE)) * SCALE for plane in planes for row in plane
     )
-    tags = TAGS[transfer]
+    primaries, curve, matrix = tags
     subprocess.run(
         [
             "ffmpeg", "-v", "error", "-y",
             "-f", "rawvideo", "-pix_fmt", "yuv420p", "-r", str(FPS),
             "-s", f"{desktop.WIDTH * SCALE}x{desktop.HEIGHT * SCALE}", "-i", "-",
-            "-vf", f"setparams=range=tv:color_primaries=bt2020:color_trc={tags}:colorspace=bt2020nc",
+            "-vf", f"setparams=range=tv:color_primaries={primaries}:color_trc={curve}:colorspace={matrix}",
             "-c:v", "libx264", "-preset", "slow", "-crf", "4", "-g", str(FPS), "-bf", "0",
             "-profile:v", "high", "-pix_fmt", "yuv420p", "-color_range", "tv",
-            "-color_primaries", "bt2020", "-color_trc", tags, "-colorspace", "bt2020nc",
-            "-movflags", "+faststart", "-an", os.path.join(ASSETS, f"{transfer}.mp4"),
+            "-color_primaries", primaries, "-color_trc", curve, "-colorspace", matrix,
+            "-movflags", "+faststart", "-an", target,
         ],
         input=frame * FRAMES,
         check=True,
     )
 
 
-def dolby(source, target):
-    """source, a card's clip, as a Dolby Vision file: profile 9, whose base layer is H.264 in HLG."""
+def dolby(source, target, compatible):
+    """source, a card's clip, as a Dolby Vision file: profile 9, whose base layer is H.264, in what
+    compatible says: SDR (2) or HLG (4)."""
     with open(source, "rb") as f:
         data = bytearray(f.read())
-    # Version 1.0, profile 9, level 2, a base layer and nothing else, compatible with HLG (4).
-    record = bytes([1, 0, 9 << 1, 2 << 3 | 1, 4 << 4]) + bytes(19)
+    # Version 1.0, profile 9, level 2, a base layer and nothing else.
+    record = bytes([1, 0, 9 << 1, 2 << 3 | 1, compatible << 4]) + bytes(19)
     box = struct.pack(">I4s", 8 + len(record), b"dvvC") + record
     # The box goes to the end of the sample entry, and every box around it grows.
     at = 0
@@ -127,9 +136,16 @@ def main():
     desktop.check_reference()
     table(desktop)
     os.makedirs(ASSETS, exist_ok=True)
-    for transfer in TAGS:
-        clip(desktop, transfer)
-    dolby(os.path.join(ASSETS, "hlg.mp4"), os.path.join(ASSETS, "hlg-dolby.mp4"))
+    for transfer, tags in TAGS.items():
+        clip(desktop, transfer, tags, os.path.join(ASSETS, f"{transfer}.mp4"))
+    dolby(os.path.join(ASSETS, "hlg.mp4"), os.path.join(ASSETS, "hlg-dolby.mp4"), 4)
+    sdr = os.path.join(ASSETS, "sdr.mp4")
+    try:
+        clip(desktop, "hlg", SDR, sdr)
+        dolby(sdr, os.path.join(ASSETS, "sdr-dolby.mp4"), 2)
+    finally:
+        if os.path.exists(sdr):
+            os.remove(sdr)
 
 
 if __name__ == "__main__":

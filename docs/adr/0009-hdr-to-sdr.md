@@ -1,6 +1,6 @@
 # 0009. HDR videos: tone-mapped to SDR in Clipra's shader
 
-- Status: Accepted
+- Status: Accepted; point 5 is amended by [0010](0010-hdr-frames.md) (which files the system's retriever still reads)
 - Date: 2026-12-23
 - Issues: #341
 - Builds on: [0001](0001-media-engine.md). Clipra Desktop's ADR 0004 (point 7) decides the same for the desktop.

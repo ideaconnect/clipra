@@ -14,7 +14,7 @@ import tech.idct.clipra.core.engine.render.EditLists
 import tech.idct.clipra.core.engine.render.MediaSources
 import tech.idct.clipra.core.engine.render.TrackOffset
 import tech.idct.clipra.core.engine.render.VideoStills
-import tech.idct.clipra.core.engine.render.hdrSignal
+import tech.idct.clipra.core.engine.render.retrieverReads
 import tech.idct.clipra.core.engine.render.selectTimed
 import tech.idct.clipra.core.engine.render.videoTrack
 import tech.idct.clipra.core.model.MediaAsset
@@ -23,19 +23,19 @@ import java.io.File
 import java.io.IOException
 
 /**
- * Stills for Home, the media bin and the timeline's filmstrips, cached as JPEG files. Frames of
- * an HDR file are drawn by the compositor, as the preview and the export show them (ADR 0009,
- * point 5); every other video, the proxies of HDR ones included, is read with
- * `MediaMetadataRetriever`.
+ * Stills for Home, the media bin and the timeline's filmstrips, cached as JPEG files. Videos that
+ * `MediaMetadataRetriever` reads as Clipra does ([retrieverReads]), all proxies included, are read
+ * with it. The frames of the others, which are HDR or have a Dolby Vision track, are drawn by the
+ * compositor, as the preview and the export show them (ADR 0009, point 5, and ADR 0010).
  */
 object Thumbnails {
     private const val THUMBNAIL_SIZE = 320
     private const val FILMSTRIP_HEIGHT = 96
 
     /**
-     * One still of an HDR file at a time: each opens a decoder of its own, a clip's filmstrip
-     * asks for up to 64 at once, and a phone has only a few. A coroutine lock, so the ones that
-     * wait hold no thread.
+     * One drawn still at a time: each opens a decoder of its own, a clip's filmstrip asks for up
+     * to 64 at once, and a phone has only a few. A coroutine lock, so the ones that wait hold no
+     * thread.
      */
     private val hdrStills = Mutex()
 
@@ -214,19 +214,18 @@ object Thumbnails {
     ): Bitmap? {
         val source = uri.toString()
         // None while the file can't be read: an HDR video taken for SDR would keep a flat picture.
-        val (hdr, offset, fromUs) = try {
+        val (byRetriever, offset, fromUs) = try {
             // In here: it throws when the file can't be opened.
             val fromUs = EditLists.of(context, source)?.pictureFromUs ?: 0
             MediaSources.read(context, source) {
                 videoTrack()?.let {
-                    val hdr = getTrackFormat(it).hdrSignal()
-                    Triple(hdr, selectTimed(context, source, it), fromUs)
+                    Triple(retrieverReads(), selectTimed(context, source, it), fromUs)
                 }
             }
         } catch (_: Exception) {
             null
         } ?: return null
-        if (hdr == null) {
+        if (byRetriever) {
             // Asked for an earlier time, it gives what was cut off a late picture (#450).
             val shownUs = maxOf(timeUs, fromUs)
             return retrieved(context, uri, shownUs, offset, width, height, exact)
@@ -236,7 +235,7 @@ object Thumbnails {
                 VideoStills.draw(context, source, timeUs, exact, width, height)
             } catch (e: Exception) {
                 // Whatever a decoder or GL throws, as when the file goes meanwhile.
-                Log.w("Thumbnails", "No still of an HDR video at $timeUs us", e)
+                Log.w("Thumbnails", "No still drawn of a video at $timeUs us", e)
                 null
             }
         }
