@@ -10,16 +10,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import tech.idct.clipra.core.engine.export.ExportRenderer
+import tech.idct.clipra.core.engine.render.MediaSources
 import tech.idct.clipra.core.engine.render.PauseGate
+import tech.idct.clipra.core.engine.render.hdrSignal
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipGeometry
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Easing
 import tech.idct.clipra.core.model.FaceBox
+import tech.idct.clipra.core.model.FaceSample
 import tech.idct.clipra.core.model.FaceTracking
+import tech.idct.clipra.core.model.HdrSignal
+import tech.idct.clipra.core.model.HdrTransfer
 import tech.idct.clipra.core.model.Keyframe
 import tech.idct.clipra.core.model.Keyframed
 import tech.idct.clipra.core.model.Layer
+import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.Size
@@ -28,6 +34,7 @@ import tech.idct.clipra.core.model.export.ExportSettings
 import tech.idct.clipra.core.model.transformAt
 import java.io.File
 import java.net.URL
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import kotlin.math.abs
 
@@ -53,17 +60,12 @@ class FaceTracksTest {
         ),
     )
 
+    private val movingClip =
+        Clip("p", ClipType.Photo, 0, 3_000_000, MediaRef("portrait", 0, 0), transform = moving)
+
     @Test
     fun theMaskStaysOnTheFaceAsTheHeadMoves() = runBlocking {
-        val photoClip = Clip(
-            "p",
-            ClipType.Photo,
-            0,
-            3_000_000,
-            MediaRef("portrait", 0, 0),
-            transform = moving,
-        )
-        val video = clip(photoClip)
+        val video = clip(movingClip)
         val asset = MediaInspector.inspect(context, Uri.fromFile(video))
         val clip = Clip(
             "v",
@@ -88,7 +90,7 @@ class FaceTracksTest {
         for ((timeUs, box) in path) {
             if (timeUs >= 3_000_000) continue
             val expected = ClipGeometry.toFrame(
-                photoClip.transformAt(timeUs),
+                movingClip.transformAt(timeUs),
                 frame,
                 source,
                 faceU,
@@ -103,6 +105,49 @@ class FaceTracksTest {
         // The keyframes follow the path five times a second, over the head.
         val keyframes = FaceTracking.keyframes(path, tech.idct.clipra.core.model.Mask())
         assertTrue("keyframes ${keyframes.size}", keyframes.size in 14..17)
+    }
+
+    /**
+     * An HDR video right after its import, with no proxy yet, whose own pictures are read (#495):
+     * the face is where it is in the SDR one, and the person is the right way up.
+     */
+    @Test
+    fun theFaceIsFollowedInAnHdrVideoWithoutAProxy() = runBlocking {
+        val asset = hdr(movingClip)
+        val cache = MediaCache(File(root, "cache-hdr").apply { deleteRecursively() })
+        val clip =
+            Clip("v", ClipType.Video, 0, asset.durationUs, MediaRef(asset.id, 0, asset.durationUs))
+        val samples = FaceTracks(context, cache).find(asset, clip)!!
+        val seen = samples.count { it.box != null }
+        assertTrue("face seen in $seen of ${samples.size}", seen >= samples.size * 0.9)
+        assertOnTheFace(samples, fromUs = 0)
+
+        val cutouts = Cutouts(context, cache)
+        assertTrue(cutouts.prepare(asset))
+        val masks = cutouts.masks(asset)!!
+        val size = CutoutMasks.SIZE
+        val mask = ByteArray(size * size)
+        for (i in 0 until masks.frames) {
+            masks.frame(i, mask)
+            // Nobody above the head, and the chest across most of the picture below it.
+            val (above, below) = listOf(4, size - 4).map { row ->
+                (0 until size).count { (mask[row * size + it].toInt() and 0xFF) > 128 }
+            }
+            assertTrue("frame $i: $above above, $below below", above == 0 && below > size / 2)
+        }
+    }
+
+    /** The decoder starts at the key frame at 1 s, and the frames up to the clip are passed over. */
+    @Test
+    fun theFaceIsFollowedInAPartOfAnHdrVideoThatStartsBetweenKeyFrames() = runBlocking {
+        val asset = hdr(movingClip)
+        val fromUs = 1_900_000L
+        val part =
+            Clip("v", ClipType.Video, 0, 1_000_000, MediaRef(asset.id, fromUs, fromUs + 1_000_000))
+        val cache = MediaCache(File(root, "cache-hdr-part").apply { deleteRecursively() })
+        val samples = FaceTracks(context, cache).find(asset, part)!!
+        assertEquals(10, samples.count { it.box != null })
+        assertOnTheFace(samples, fromUs)
     }
 
     /**
@@ -152,6 +197,46 @@ class FaceTracksTest {
             val dx = abs(box.x - expected.x / frame.width)
             val dy = abs(box.y - expected.y / frame.height)
             assertTrue("at $timeUs: off by $dx, $dy", dx < 0.02f && dy < 0.02f)
+        }
+    }
+
+    /** The faces in [samples], of [movingClip] from [fromUs] on, are where its transform puts them. */
+    private fun assertOnTheFace(samples: List<FaceSample>, fromUs: Long) {
+        val frame = Size(1080, 1920)
+        val source = Size(820, 1024)
+        var worst = 0f
+        for ((timeUs, box) in samples) {
+            if (box == null || fromUs + timeUs >= 3_000_000) continue
+            val transform = movingClip.transformAt(fromUs + timeUs)
+            val expected = ClipGeometry.toFrame(transform, frame, source, faceU, faceV)
+            val dx = abs(box.x - expected.x / frame.width)
+            val dy = abs(box.y - expected.y / frame.height)
+            worst = maxOf(worst, dx, dy)
+            assertTrue("at $timeUs: off by $dx, $dy", dx < 0.03f && dy < 0.03f)
+        }
+        Log.i(TAG, "worst distance from the face: $worst")
+    }
+
+    /** [photo] of the portrait as an HDR video of 1080 × 1920, for which no proxy was made yet. */
+    private suspend fun hdr(photo: Clip): MediaAsset {
+        val file = File(root, "hlg.mp4").apply { writeBytes(asHlg(clip(photo).readBytes())) }
+        val signal = MediaSources.videoFormat(context, file.path)!!.hdrSignal()
+        assertEquals(HdrSignal(HdrTransfer.Hlg, bt2020 = true), signal)
+        return MediaInspector.inspect(context, Uri.fromFile(file))
+            .also { assertTrue(ProxyGenerator.needsProxy(it)) }
+    }
+
+    /** The MP4 file [bytes], its `colr` box naming HLG in BT.2020; the frames stay as they are. */
+    private fun asHlg(bytes: ByteArray): ByteArray {
+        val box = "colrnclx".toByteArray()
+        val at = (0..bytes.size - box.size).first { i ->
+            box.indices.all { bytes[i + it] == box[it] }
+        }
+        return bytes.copyOf().also { hlg ->
+            // Primaries, transfer and matrix.
+            for ((i, value) in listOf(9, 18, 9).withIndex()) {
+                ByteBuffer.wrap(hlg).putShort(at + box.size + 2 * i, value.toShort())
+            }
         }
     }
 

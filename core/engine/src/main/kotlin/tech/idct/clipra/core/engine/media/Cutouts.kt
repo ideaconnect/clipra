@@ -2,8 +2,6 @@ package tech.idct.clipra.core.engine.media
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Matrix
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
@@ -120,45 +118,22 @@ class Cutouts @Inject constructor(
         segmenter: SelfieSegmenter,
         writer: CutoutMasks.Writer,
         stopped: () -> Boolean,
-    ): Boolean {
-        val proxy = cache.proxy(asset.id)
-        val retriever = MediaMetadataRetriever()
-        try {
-            if (proxy.exists()) {
-                retriever.setDataSource(proxy.path)
-            } else {
-                retriever.setDataSource(context, Uri.parse(asset.uri))
+    ): Boolean = FrameReader.open(context, cache, asset).use { video ->
+        val maker = MaskMaker(segmenter)
+        var index = 0
+        var any = false
+        while (index < video.count) {
+            if (stopped()) return false
+            for (frame in video.read(index, BATCH)) {
+                writer.add(frame.timeUs, maker.next(frame.picture))
+                frame.picture.recycle()
+                any = true
             }
-            val count = retriever
-                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
-                ?.toIntOrNull()?.takeIf { it > 0 } ?: return false
-            val durationUs = retriever
-                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toLongOrNull()?.times(1_000) ?: asset.durationUs
-            val frameTimes = FrameTimes.of(context, if (proxy.exists()) proxy.path else asset.uri)
-            val maker = MaskMaker(segmenter)
-            val params = MediaMetadataRetriever.BitmapParams().apply {
-                preferredConfig = Bitmap.Config.ARGB_8888
-            }
-            var index = 0
-            while (index < count) {
-                if (stopped()) return false
-                val batch = minOf(BATCH, count - index)
-                val frames = retriever.getFramesAtIndex(index, batch, params)
-                frames.forEachIndexed { i, frame ->
-                    val upright = upright(frame, asset)
-                    val timeUs = frameTimes.at(index + i, (index + i).toLong() * durationUs / count)
-                    writer.add(timeUs, maker.next(upright))
-                    if (upright !== frame) upright.recycle()
-                    frame.recycle()
-                }
-                index += batch
-                working.update { it + (asset.id to index.toFloat() / count) }
-            }
-            return true
-        } finally {
-            retriever.release()
+            index = minOf(index + BATCH, video.count)
+            working.update { it + (asset.id to index.toFloat() / video.count) }
         }
+        // A file without a mask can't be opened, but it is there, so it would count as made.
+        any
     }
 
     /** Masks one frame after another, each steadied by the last. */
@@ -251,14 +226,4 @@ class CutoutWorker @AssistedInject constructor(
             WorkManager.getInstance(context).cancelUniqueWork(name(asset.id))
         }
     }
-}
-
-/** [frame] turned upright when the decoder left the video's rotation to the player. */
-internal fun upright(frame: Bitmap, asset: MediaAsset): Bitmap {
-    val shown = asset.displaySize
-    val turned = asset.rotation % 180 != 0 && shown.width > 0 &&
-        (frame.width > frame.height) != (shown.width > shown.height)
-    if (!turned) return frame
-    val matrix = Matrix().apply { postRotate(asset.rotation.toFloat()) }
-    return Bitmap.createBitmap(frame, 0, 0, frame.width, frame.height, matrix, true)
 }

@@ -2,18 +2,14 @@ package tech.idct.clipra.core.engine.render
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Matrix
 import android.opengl.EGLContext
 import android.opengl.EGLDisplay
-import android.opengl.GLES20
 import androidx.annotation.OptIn
 import androidx.media3.common.util.GlUtil
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BaseGlShaderProgram
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.Executors
 
 /**
@@ -88,17 +84,7 @@ class StillRenderer(private val context: Context) {
                 program.configure(16, 16)
                 GlUtil.focusFramebufferUsingCurrentContext(fbo, width, height)
                 program.drawFrame(0, timeUs)
-                val buffer = ByteBuffer.allocateDirect(width * height * 4)
-                    .order(ByteOrder.nativeOrder())
-                val format = GLES20.GL_RGBA
-                GLES20.glReadPixels(0, 0, width, height, format, GLES20.GL_UNSIGNED_BYTE, buffer)
-                GlUtil.checkGlError()
-                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                buffer.rewind()
-                bitmap.copyPixelsFromBuffer(buffer)
-                // GL rows run bottom to top.
-                val upright = Matrix().apply { postScale(1f, -1f) }
-                return Bitmap.createBitmap(bitmap, 0, 0, width, height, upright, false)
+                return ReadBack(width, height).bitmap()
             } finally {
                 program.release()
                 GlUtil.deleteFbo(fbo)

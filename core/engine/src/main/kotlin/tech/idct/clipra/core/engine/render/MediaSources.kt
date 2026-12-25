@@ -52,16 +52,31 @@ internal object MediaSources {
  * plain HLG or PQ picture that `ToneMapping` expects (#493).
  */
 internal fun MediaExtractor.videoTrack(): Int? {
-    fun mime(track: Int) = getTrackFormat(track).getString(MediaFormat.KEY_MIME).orEmpty()
-    val videos = (0 until trackCount).filter { mime(it).startsWith("video/") }
+    val videos = videoTracks()
     return videos.firstOrNull { mime(it) != MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION }
         ?: videos.firstOrNull()
 }
 
-/** The track whose sound is read: the first sound track, or null. */
-internal fun MediaExtractor.soundTrack(): Int? = (0 until trackCount).firstOrNull {
-    getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/")
+/**
+ * Whether `MediaMetadataRetriever` reads the pictures of this file as Clipra does (ADR 0010). It
+ * takes the first video track, a Dolby Vision one too, and can't be told another. HDR pictures it
+ * converts in a way of its own from Android 11 on, and on Android 17 it gave only the first 12 to
+ * 16 (#495). True for a file without a picture, of which neither reads any.
+ */
+internal fun MediaExtractor.retrieverReads(): Boolean {
+    val track = videoTrack() ?: return true
+    return track == videoTracks().first() && getTrackFormat(track).hdrSignal() == null
 }
+
+private fun MediaExtractor.videoTracks(): List<Int> =
+    (0 until trackCount).filter { mime(it).startsWith("video/") }
+
+private fun MediaExtractor.mime(track: Int): String =
+    getTrackFormat(track).getString(MediaFormat.KEY_MIME).orEmpty()
+
+/** The track whose sound is read: the first sound track, or null. */
+internal fun MediaExtractor.soundTrack(): Int? =
+    (0 until trackCount).firstOrNull { mime(it).startsWith("audio/") }
 
 /** What the container says of the picture the compositor draws; null when it has none. */
 internal fun MediaExtractor.videoFormat(): MediaFormat? = videoTrack()?.let(::getTrackFormat)

@@ -16,6 +16,9 @@ import tech.idct.clipra.core.engine.render.videoTrack
  * retriever's index counts them.
  */
 internal class FrameTimes(private val times: LongArray) {
+    /** How many frames the container lists. */
+    val size: Int get() = times.size
+
     /** Frame [index]'s time, or [fallback] when the container lists fewer frames. */
     fun at(index: Int, fallback: Long): Long = times.getOrElse(index) { fallback }
 
