@@ -125,7 +125,7 @@ private class RetrievedFrames(
 /**
  * The frames of [source] as the compositor's decoder and shaders give them: SDR, upright, and at
  * the size a proxy has, so that a tool sees the same before and after the proxy is made. One
- * decoder reads the whole file, in a GL context of the reader's own.
+ * decoder reads them all, in a GL context of the reader's own.
  */
 @OptIn(UnstableApi::class)
 private class DrawnFrames(context: Context, source: String, private val times: FrameTimes) :
