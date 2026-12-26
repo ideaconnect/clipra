@@ -4,6 +4,7 @@ import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.LinkGroup
 import tech.idct.clipra.core.model.Project
+import kotlin.math.abs
 
 // Linked clips (a caption and its source, detached audio and its video) move and get cut
 // together. These helpers find a clip's partners and move clips together.
@@ -35,18 +36,29 @@ internal fun Project.takenAlong(clip: Clip): Set<String> =
     if (clip.type == ClipType.Caption) emptySet() else linkedChain(clip.id)
 
 /**
- * [clip]'s detached sound, or the video a detached sound came from (#41): linked partners of
- * the same media that play in step with it (same start, length, media span and speed). A speed
- * change keeps them in step. Trims don't change what plays when, so a partner trimmed apart (a
- * J or L cut) stays in sync but no longer counts as in step.
+ * [clip]'s detached sound, or the video a detached sound came from (#41): linked partners that
+ * play in step with it (same start and length, and the same media at the same speed to the
+ * rounding a trim leaves, #510). A speed change keeps them in step. Trims don't change what plays
+ * when, so a partner trimmed apart (a J or L cut) stays in sync but no longer counts as in step.
  */
 internal fun Project.inStep(clip: Clip): List<Clip> = linkedPartners(clip.id)
     .mapNotNull { findClip(it)?.second }
     .filter {
-        (it.type == ClipType.Audio || it.type == ClipType.Video) && it.source != null &&
-            it.source == clip.source && it.startUs == clip.startUs &&
-            it.durationUs == clip.durationUs && it.speed == clip.speed
+        (it.type == ClipType.Audio || it.type == ClipType.Video) &&
+            it.startUs == clip.startUs && it.durationUs == clip.durationUs && it.playsAs(clip)
     }
+
+/** The same media at the same speed, to the rounding a trim leaves ([ROUNDING_US]). */
+private fun Clip.playsAs(other: Clip): Boolean {
+    val a = source ?: return false
+    val b = other.source ?: return false
+    return a.mediaId == b.mediaId &&
+        abs(a.inPointUs - b.inPointUs) <= ROUNDING_US &&
+        abs(a.outPointUs - b.outPointUs) <= ROUNDING_US &&
+        speed.copy(rampFrom = other.speed.rampFrom, rampTo = other.speed.rampTo) == other.speed &&
+        abs(speed.rampFrom - other.speed.rampFrom) <= 0.001f &&
+        abs(speed.rampTo - other.speed.rampTo) <= 0.001f
+}
 
 /** Shifts [clipIds] by [deltaUs] on their own layers, refusing overlaps and locked layers. */
 internal fun Project.shiftClips(clipIds: Set<String>, deltaUs: Long): Project {
