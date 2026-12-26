@@ -74,13 +74,19 @@ object SpeedCurve {
         return if (speed.reverse) sourceSpanUs - forward else forward
     }
 
-    /** The media offset [timelineUs] into the clip plays, in playing order (reverse ignored). */
+    /**
+     * The media offset [timelineUs] into the clip plays, in playing order (reverse ignored).
+     * Outside the clip (a trim outwards, a transition) the media goes on along the steps the ramp
+     * has there, and past the ramp's ends at its first or last speed (#510).
+     */
     fun forwardOffset(speed: Speed, sourceSpanUs: Long, timelineUs: Long): Long {
         if (speed.ramp == null) return (timelineUs * speed.rate).roundToLong()
         val steps = steps(speed, sourceSpanUs)
         if (steps.isEmpty()) return 0
-        // Before the start or past the end (a transition's tail): on at the nearest speed.
-        if (timelineUs <= 0) return (timelineUs * steps.first().speed).roundToLong()
+        if (timelineUs <= 0) {
+            val before = beside(speed, sourceSpanUs, before = true)
+            return (-mediaIn(before, -timelineUs.toDouble())).roundToLong()
+        }
         var at = 0.0
         for (step in steps) {
             if (timelineUs < at + step.timelineUs) {
@@ -88,17 +94,24 @@ object SpeedCurve {
             }
             at += step.timelineUs
         }
-        return (sourceSpanUs + (timelineUs - at) * steps.last().speed).roundToLong()
+        val after = beside(speed, sourceSpanUs, before = false)
+        return (sourceSpanUs + mediaIn(after, timelineUs - at)).roundToLong()
     }
 
-    /** The timeline offset into the clip at which [sourceUs] of its media (forward) plays. */
+    /**
+     * The timeline offset into the clip at which [sourceUs] of its media (forward) plays.
+     * Media outside the clip counts as in [forwardOffset], which this undoes.
+     */
     fun timelineOffset(speed: Speed, sourceSpanUs: Long, sourceUs: Long): Long {
         if (speed.ramp == null) {
             return if (speed.rate <= 0) 0 else (sourceUs / speed.rate).roundToLong()
         }
         val steps = steps(speed, sourceSpanUs)
         if (steps.isEmpty()) return 0
-        if (sourceUs <= 0) return (sourceUs / steps.first().speed).roundToLong()
+        if (sourceUs <= 0) {
+            val before = beside(speed, sourceSpanUs, before = true)
+            return (-timelineOf(before, -sourceUs.toDouble())).roundToLong()
+        }
         var at = 0.0
         for (step in steps) {
             if (sourceUs <
@@ -108,7 +121,8 @@ object SpeedCurve {
             }
             at += step.timelineUs
         }
-        return (at + (sourceUs - sourceSpanUs) / steps.last().speed).roundToLong()
+        val after = beside(speed, sourceSpanUs, before = false)
+        return (at + timelineOf(after, (sourceUs - sourceSpanUs).toDouble())).roundToLong()
     }
 
     /** The part of the ramp from [fromSourceUs] to [toSourceUs] of a clip's media. */
@@ -140,6 +154,50 @@ object SpeedCurve {
     /** One step of a clip's ramp: media from [fromUs] to [toUs] at [speed]. */
     private class Step(val fromUs: Double, val toUs: Double, val speed: Double) {
         val timelineUs: Double get() = (toUs - fromUs) / speed
+    }
+
+    /**
+     * The steps of the ramp before the clip's window or after it, in order from the clip
+     * outwards: those the ramp has there, then its first or last speed without an end. A clip
+     * trimmed outwards gets these steps ([window]), so its length has to be counted with them
+     * (#510).
+     */
+    private fun beside(speed: Speed, sourceSpanUs: Long, before: Boolean): List<Step> {
+        val from = speed.rampFrom
+        val to = speed.rampTo
+        val (partFrom, partTo) = if (before) 0f to from else to to 1f
+        val scale = sourceSpanUs / (to.toDouble() - from)
+        val partUs = ((partTo.toDouble() - partFrom) * scale).roundToLong()
+        val steps = steps(speed.copy(rampFrom = partFrom, rampTo = partTo), partUs).toMutableList()
+        if (before) steps.reverse()
+        val end = speedAt(speed, if (before) 0f else 1f).coerceAtLeast(MIN_SPEED.toDouble())
+        steps += Step(0.0, Double.POSITIVE_INFINITY, end)
+        return steps
+    }
+
+    /** How much media plays in the first [timelineUs] of [steps]. */
+    private fun mediaIn(steps: List<Step>, timelineUs: Double): Double {
+        var left = timelineUs
+        var media = 0.0
+        for (step in steps) {
+            if (left < step.timelineUs) return media + left * step.speed
+            left -= step.timelineUs
+            media += step.toUs - step.fromUs
+        }
+        return media
+    }
+
+    /** How long the first [mediaUs] of [steps] play. */
+    private fun timelineOf(steps: List<Step>, mediaUs: Double): Double {
+        var left = mediaUs
+        var at = 0.0
+        for (step in steps) {
+            val width = step.toUs - step.fromUs
+            if (left < width) return at + left / step.speed
+            left -= width
+            at += step.timelineUs
+        }
+        return at
     }
 
     /** The steps of the ramp in the clip's window, over its [sourceSpanUs] of media. */

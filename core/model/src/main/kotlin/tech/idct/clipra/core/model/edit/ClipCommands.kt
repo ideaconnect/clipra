@@ -31,6 +31,13 @@ import kotlin.math.roundToLong
 const val MIN_CLIP_US: Long = 33_334
 
 /**
+ * How far past its media's start or end a trim can come out and still mean that end (#510): a
+ * speed rounds by microseconds, and the window of a ramp, kept in floats, by some tenths of a
+ * millisecond.
+ */
+internal const val ROUNDING_US: Long = 1_000
+
+/**
  * Whether the clip can be split at [atUs] (timeline time): at least [MIN_CLIP_US] inside it
  * from both edges. Split, Cut left and Cut right follow this rule, and the editor offers them
  * only where it holds (#293).
@@ -238,9 +245,10 @@ class DuplicateClip(private val clipId: String, private val newId: () -> String 
 
 /**
  * Moves a clip's start or end edge to [toUs] on the timeline, taking or giving back source media.
- * A video or sound clip can't reach past its media; no clip gets shorter than [MIN_CLIP_US] or
- * overlaps its neighbours. A clip with a caption keeps each word where it is said, by the same
- * rule [Clip.splitAt] uses, and a trim that would leave it with no words is refused (#412).
+ * A video or sound clip can't reach past its media (by more than [ROUNDING_US], which is cut off);
+ * no clip gets shorter than [MIN_CLIP_US] or overlaps its neighbours. A clip with a caption keeps
+ * each word where it is said, by the same rule [Clip.splitAt] uses, and a trim that would leave it
+ * with no words is refused (#412).
  */
 data class TrimClip(val clipId: String, val edge: Edge, val toUs: Long) : EditCommand {
     override fun apply(project: Project): Project {
@@ -276,10 +284,16 @@ data class TrimClip(val clipId: String, val edge: Edge, val toUs: Long) : EditCo
         } else {
             val played = keyed.played(start - clip.startUs, end - clip.startUs)
             val media = played.source!!
-            if (media.inPointUs < 0 || media.outPointUs > asset.durationUs) {
+            if (media.inPointUs < -ROUNDING_US ||
+                media.outPointUs > asset.durationUs + ROUNDING_US
+            ) {
                 throw EditRejected(EditRejected.Reason.OutOfRange)
             }
-            played.copy(startUs = start)
+            val inFile = media.copy(
+                inPointUs = media.inPointUs.coerceAtLeast(0),
+                outPointUs = media.outPointUs.coerceAtMost(asset.durationUs),
+            )
+            played.copy(startUs = start, source = inFile)
         }
         return project.updateLayer(layer.id) { it.withClip(trimmed) }
     }
