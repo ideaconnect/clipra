@@ -32,7 +32,8 @@ import java.nio.ByteBuffer
  * picture, of a late one too, which then showed ahead of it (#450), and of videos with a late
  * picture, whose proxies began too early (#452): all of it was made or is kept by times the file
  * doesn't mean, so it goes once, when a project opens or the media is imported again, and is made
- * again as after a cleared cache. And how long such media are at import.
+ * again as after a cleared cache. Of other videos as small as these only the reversed copies go
+ * (#502, `OldPicturesTest`). And how long such media are at import.
  *
  * The files are the instrumented tests' clips, of which the JVM's extractor knows only the tracks
  * named here and says that each starts at 0, as Android 10's does. The sound has the encoder's
@@ -111,13 +112,8 @@ class OldTimesTest {
     /** From Android 11 on the extractor had its times right, and one frame is no reason. */
     @Test
     @Config(sdk = [30, 31, 34])
-    fun whatWasMadeOfAVideoWithAPictureOneFrameLateStays() {
-        val asset = asset(oneFrameLate())
-        val kept = files(asset)
-
-        restore(asset)
-
-        assertEquals(kept, kept.filter { it.exists() })
+    fun ofAVideoWithAPictureOneFrameLateOnlyTheReversedCopyGoes() {
+        assertOnlyTheReversedCopyGoes(asset(oneFrameLate()))
     }
 
     @Test
@@ -162,14 +158,12 @@ class OldTimesTest {
     /** Its edit lists only take off the delay of the B-frames and of the sound's encoder. */
     @Test
     @Config(sdk = [29, 30, 31, 34])
-    fun whatWasMadeOfAnUntouchedVideoStays() {
+    fun ofAnUntouchedVideoOnlyTheReversedCopyGoes() {
         val asset = asset(media("untouched"))
-        val kept = files(asset)
 
-        restore(asset)
+        assertOnlyTheReversedCopyGoes(asset)
 
-        assertEquals(kept, kept.filter { it.exists() })
-        assertEquals(0, cache.pictureVersion(asset.id))
+        assertEquals(1, cache.pictureVersion(asset.id))
     }
 
     /**
@@ -178,13 +172,8 @@ class OldTimesTest {
      */
     @Test
     @Config(sdk = [34])
-    fun nothingGoesWhereTheTimesWereRight() {
-        val asset = asset(media("late-sound"))
-        val kept = files(asset)
-
-        restore(asset)
-
-        assertEquals(kept, kept.filter { it.exists() })
+    fun onlyTheReversedCopyGoesWhereTheTimesWereRight() {
+        assertOnlyTheReversedCopyGoes(asset(media("late-sound")))
     }
 
     @Test
@@ -256,6 +245,16 @@ class OldTimesTest {
         restore(asset)
 
         assertEquals(emptyList<File>(), old.filter { it.exists() })
+    }
+
+    /** Its times were right, and it needs no proxy: its reversed copies may have frozen (#502). */
+    private fun assertOnlyTheReversedCopyGoes(asset: MediaAsset) {
+        val old = files(asset)
+
+        restore(asset)
+
+        val copy = cache.reversedVideo(asset.id, 0, 1_000_000)
+        assertEquals(old - copy, old.filter { it.exists() })
     }
 
     /** The clip [name], or a sound with its bytes. */

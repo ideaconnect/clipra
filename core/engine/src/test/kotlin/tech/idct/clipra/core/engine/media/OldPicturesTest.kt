@@ -41,7 +41,8 @@ import kotlin.concurrent.thread
  * The pictures an older Clipra made of HDR videos (#436, ADR 0009, point 6): the proxy, the
  * thumbnail, the filmstrip and the reversed copies go once, when a project opens or the video is
  * imported again, and are made again as after a cleared cache. Nothing else goes, and no picture
- * read from an old file comes back.
+ * read from an old file comes back. In the same way the reversed copies go of an SDR video that
+ * needs no proxy (#502).
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
@@ -90,6 +91,38 @@ class OldPicturesTest {
         assertEquals(kept, kept.filter { it.exists() })
     }
 
+    /**
+     * A reversed copy made from the original may have frozen (#502). A video over 720p has it made
+     * from its proxy, so it stays: [hdrVideosPicturesGoOnceAndSdrOnesStay].
+     */
+    @Test
+    fun theReversedCopiesOfAnSdrVideoWithoutAProxyGoOnce() {
+        val small = asset(video("small", transfer = null, width = 1280, height = 720))
+        val upright = asset(video("upright", transfer = null, width = 720, height = 1280))
+        for (asset in listOf(small, upright)) {
+            val copies = listOf(
+                cache.reversedVideo(asset.id, 0, 1_000_000),
+                cache.reversedVideo(asset.id, 500_000, 4_000_000),
+            )
+            val kept = pictures(asset) - copies + others(asset)
+            copies.forEach { it.write() }
+            val version = cache.voiceVersion.value
+
+            restore(asset)
+
+            assertEquals(emptyList<File>(), copies.filter { it.exists() })
+            assertEquals(kept, kept.filter { it.exists() })
+            // The preview hears of it, and one being made from the old state isn't kept.
+            assertTrue(cache.voiceVersion.value > version)
+            assertEquals(1, cache.pictureVersion(asset.id))
+
+            // Made again, by this version: they stay from now on.
+            copies.forEach { it.write() }
+            restore(asset)
+            assertEquals(copies, copies.filter { it.exists() })
+        }
+    }
+
     /** A media's id is its content's fingerprint, so an older project may have it already. */
     @Test
     fun importingAnHdrVideoAgainTakesItsOldPicturesAway() = runBlocking {
@@ -116,14 +149,7 @@ class OldPicturesTest {
     fun onlyPicturesGo() {
         val hdr = asset(video("pq", MediaFormat.COLOR_TRANSFER_ST2084))
         pictures(hdr)
-        val kept = listOf(
-            cache.reversedSound(ReversedSounds.key(hdr, null), 0, 1_000_000),
-            cache.waveform(hdr.id),
-            cache.cutout(hdr.id),
-            cache.stabilize(hdr.id),
-            cache.voiceRecorded(hdr.id),
-            cache.decodedSound(hdr.id),
-        ).onEach { it.write() }
+        val kept = others(hdr)
 
         restore(hdr)
 
@@ -292,11 +318,11 @@ class OldPicturesTest {
 
     private fun restore(vararg media: MediaAsset) = runBlocking { importer.restore(media.toList()) }
 
-    /** A 1080p video whose container names [transfer]. */
-    private fun video(name: String, transfer: Int?): Uri {
+    /** A video whose container names [transfer], in 1080p unless told otherwise. */
+    private fun video(name: String, transfer: Int?, width: Int = 1920, height: Int = 1080): Uri {
         val file = File(folder.root, "$name.mp4").apply { writeText("a video named $name") }
         val uri = Uri.fromFile(file)
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, 1920, 1080)
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, width, height)
         transfer?.let { format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, it) }
         // The engine opens a file by its path, the inspector and the thumbnails by its link.
         ShadowMediaExtractor.addTrack(DataSource.toDataSource(file.path), format, ByteArray(8))
@@ -304,8 +330,8 @@ class OldPicturesTest {
         for ((key, value) in mapOf(
             MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO to "yes",
             MediaMetadataRetriever.METADATA_KEY_DURATION to "4000",
-            MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH to "1920",
-            MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT to "1080",
+            MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH to "$width",
+            MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT to "$height",
         )) {
             ShadowMediaMetadataRetriever.addMetadata(source, key, value)
         }
@@ -322,6 +348,16 @@ class OldPicturesTest {
         cache.filmstripFrame(asset.id, 0),
         cache.filmstripFrame(asset.id, 3),
         cache.reversedVideo(asset.id, 0, 1_000_000),
+    ).onEach { it.write() }
+
+    /** What the cache holds of [asset] beside its pictures, there now. */
+    private fun others(asset: MediaAsset): List<File> = listOf(
+        cache.reversedSound(ReversedSounds.key(asset, null), 0, 1_000_000),
+        cache.waveform(asset.id),
+        cache.cutout(asset.id),
+        cache.stabilize(asset.id),
+        cache.voiceRecorded(asset.id),
+        cache.decodedSound(asset.id),
     ).onEach { it.write() }
 
     private fun File.write(): File = apply {
