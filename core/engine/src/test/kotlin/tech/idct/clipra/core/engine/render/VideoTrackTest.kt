@@ -1,7 +1,10 @@
 package tech.idct.clipra.core.engine.render
 
 import android.content.Context
+import android.graphics.SurfaceTexture
+import android.media.MediaCodec
 import android.media.MediaCrypto
+import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.Handler
 import android.os.Looper
@@ -11,14 +14,20 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowMediaCodec
 import org.robolectric.shadows.ShadowMediaExtractor
+import org.robolectric.shadows.ShadowSurface
+import org.robolectric.shadows.ShadowSurfaceTexture
 import org.robolectric.shadows.util.DataSource
 import tech.idct.clipra.core.model.HdrSignal
 import tech.idct.clipra.core.model.HdrTransfer
@@ -133,6 +142,61 @@ class VideoTrackTest {
         assertEquals(listOf(HEVC to HEVC), configured)
     }
 
+    /** The constructor throws, so nobody has an object to release (#504). */
+    @Test
+    @Config(
+        shadows = [
+            RecordingExtractor::class,
+            RecordingCodec::class,
+            RecordingSurfaceTexture::class,
+            RecordingSurface::class,
+        ],
+    )
+    fun aVideoFrameSourceWhoseDecoderRefusesTheVideoClosesWhatItOpened() {
+        val refusal = IllegalArgumentException("Refused")
+        val codec = object : ShadowMediaCodec.CodecConfig.Codec {
+            override fun process(input: ByteBuffer, output: ByteBuffer) = Unit
+
+            override fun onConfigured(
+                format: MediaFormat,
+                surface: Surface?,
+                crypto: MediaCrypto?,
+                flags: Int,
+            ): Unit = throw refusal
+        }
+        ShadowMediaCodec.addDecoder(HEVC, ShadowMediaCodec.CodecConfig(BUFFER, BUFFER, codec))
+        val path = file(HEVC).path
+        released.clear()
+
+        val thrown = assertThrows(Throwable::class.java) {
+            VideoFrameSource(context, path, Handler(Looper.getMainLooper()))
+        }
+
+        assertSame(refusal, thrown)
+        assertEquals(listOf("decoder", "extractor", "surface", "surface texture"), released)
+    }
+
+    @Test
+    @Config(
+        shadows = [
+            RecordingExtractor::class,
+            RecordingCodec::class,
+            RecordingSurfaceTexture::class,
+            RecordingSurface::class,
+        ],
+    )
+    fun aVideoFrameSourceOfAFileWithoutPictureClosesWhatItOpened() {
+        val path = file(AAC).path
+        released.clear()
+
+        val thrown = assertThrows(IllegalStateException::class.java) {
+            VideoFrameSource(context, path, Handler(Looper.getMainLooper()))
+        }
+
+        assertEquals("No picture in $path", thrown.message)
+        assertEquals(listOf("extractor", "surface", "surface texture"), released)
+    }
+
     /** The track `videoTrack()` picks of a file with tracks of [types], in this order. */
     private fun chosen(vararg types: String): Int? =
         MediaSources.read(context, file(*types).path) { videoTrack() }
@@ -160,7 +224,44 @@ class VideoTrackTest {
         return file
     }
 
+    // Robolectric's own stand-ins don't record a release.
+    @Implements(MediaExtractor::class)
+    class RecordingExtractor : ShadowMediaExtractor() {
+        @Implementation
+        fun release() {
+            released += "extractor"
+        }
+    }
+
+    @Implements(MediaCodec::class)
+    class RecordingCodec : ShadowMediaCodec() {
+        @Implementation
+        fun release() {
+            released += "decoder"
+        }
+    }
+
+    @Implements(SurfaceTexture::class)
+    class RecordingSurfaceTexture : ShadowSurfaceTexture() {
+        @Implementation
+        fun release() {
+            released += "surface texture"
+        }
+    }
+
+    @Implements(Surface::class)
+    class RecordingSurface : ShadowSurface() {
+        @Implementation
+        override fun release() {
+            released += "surface"
+            super.release()
+        }
+    }
+
     private companion object {
+        /** What was released, as the recording stand-ins saw it. */
+        val released = mutableListOf<String>()
+
         const val DOLBY_VISION = MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION
         const val HEVC = MediaFormat.MIMETYPE_VIDEO_HEVC
         const val AVC = MediaFormat.MIMETYPE_VIDEO_AVC
