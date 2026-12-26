@@ -107,7 +107,9 @@ class CutoutsTest {
         }
 
         assertFalse(made)
-        assertEquals(2, checks)
+        // The third check tells a stop from a failure (#500).
+        assertEquals(3, checks)
+        assertEquals(emptySet<String>(), cutouts.failed.value)
         assertTrue("the first frames were written", started)
         assertFalse(part.exists())
         assertFalse(cache.cutout(asset.id).exists())
@@ -115,6 +117,24 @@ class CutoutsTest {
         assertFalse(asset.id in cutouts.progress.value)
         assertTrue(cutouts.prepare(asset))
         assertTrue(cutouts.masks(asset)!!.frames in 40..50)
+    }
+
+    /** A search that works after one that failed, as an export's may, takes that back (#500). */
+    @Test
+    fun aSearchThatWorksAfterAFailureIsNoLongerFailed() = runBlocking {
+        val video = clip()
+        val asset = MediaInspector.inspect(context, Uri.fromFile(video))
+        val cache = MediaCache(File(root, "again").apply { deleteRecursively() })
+        val cutouts = Cutouts(context, cache)
+        val away = File(root, "away.mp4")
+
+        assertTrue(video.renameTo(away))
+        assertFalse(cutouts.prepare(asset))
+        assertEquals(setOf(asset.id), cutouts.failed.value)
+
+        assertTrue(away.renameTo(video))
+        assertTrue(cutouts.prepare(asset))
+        assertEquals(emptySet<String>(), cutouts.failed.value)
     }
 
     /**
