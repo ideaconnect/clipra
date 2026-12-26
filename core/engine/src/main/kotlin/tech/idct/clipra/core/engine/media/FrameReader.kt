@@ -23,9 +23,10 @@ import tech.idct.clipra.core.model.Size
  * The pictures of a video, one after another, for what looks for something in them: person masks
  * (#50), faces (#52) and camera motion (#54). They come from the media's proxy when there is one.
  *
- * The system's retriever gives them where it reads the file as Clipra does ([retrieverReads]),
- * which is every SDR video and every proxy. Of an HDR video it stopped after 12 to 16 frames on
- * Android 17 (#495), so such a file is decoded and drawn as the compositor draws it (ADR 0010).
+ * The system's retriever gives them where it reads the file as Clipra does ([retrieverReads]):
+ * every proxy, and every SDR video except one that lists a Dolby Vision track ahead of its base
+ * layer. Of an HDR video it stopped after 12 to 16 frames on Android 17 (#495). Every other file
+ * is decoded and drawn as the compositor draws it (ADR 0010).
  *
  * A reader belongs to the thread that opened it, and blocks it.
  */
