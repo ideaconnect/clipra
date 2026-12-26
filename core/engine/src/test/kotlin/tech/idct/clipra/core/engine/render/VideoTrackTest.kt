@@ -253,7 +253,8 @@ class VideoTrackTest {
     class RecordingSurface : ShadowSurface() {
         @Implementation
         override fun release() {
-            released += "surface"
+            // A collected Surface releases itself, on another thread: the source didn't do that.
+            if (Looper.getMainLooper().isCurrentThread) released += "surface"
             super.release()
         }
     }
