@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Makes the short clips whose frame times, turn and edit lists Clipra has to keep (#436, #437,
-#495).
+#495, #502).
 
     python3 scripts/goldens/hdr_times.py
 
@@ -22,8 +22,9 @@ Every frame of these but portrait.mp4 is one grey of its own, far from its neigh
 picture says whether it is the right frame.
 
 And golden/edits/{untouched,cut,cut-behind-key,late-sound,cut-both-ends,late-cut-sound,
-late-cut-picture,late-picture,late-picture-silent,late-both,late-cut-both,leading-cut,leading}.mp4:
-the same greys in SDR, with B-frames. The last two are HEVC, the others H.264. But for the silent
+late-cut-picture,late-picture,late-picture-silent,late-both,late-cut-both,leading-cut,leading,
+open-sixteen}.mp4:
+the same greys in SDR, with B-frames. The last three are HEVC, the others H.264. But for the silent
 ones, a beep starts with frame 45 and lasts half a second. The sound is AAC.
 
 - untouched.mp4: 90 frames at 30 fps, never cut. Its edit lists only take off the delay of the
@@ -47,6 +48,9 @@ ones, a beep starts with frame 45 and lasts half a second. The sound is AAC.
   29 in the file and shows after them. Its edit lists cut those two off, so frame 30 is the first
   that shows, at 0.1 s. Without sound (#452).
 - leading.mp4: the same cut without edit lists, so frame 28 shows first, at 0.033 s (#452).
+- open-sixteen.mp4: 90 frames, never cut, in open groups of pictures with a key frame every 34:
+  the 16 frames ahead of each key frame but the first come after it in the file, and refer to the
+  group before. As many as x265 allows. Without sound (#502).
 
 Needs ffmpeg with libx264 and libx265 on the PATH.
 """
@@ -182,6 +186,12 @@ def edits():
         cut = ["-ss", "1.05", "-i", leading, "-c", "copy", "-avoid_negative_ts", "make_zero"]
         ffmpeg(*cut, path("leading-cut.mp4"))
         ffmpeg(*cut, "-use_editlist", "0", path("leading.mp4"))
+        ffmpeg(
+            "-f", "lavfi", "-i", source, "-c:v", "libx265", "-preset", "slow", "-crf", "10",
+            "-x265-params", "open-gop=1:keyint=34:min-keyint=34:scenecut=0:bframes=16:"
+            "b-adapt=0:b-pyramid=0:rc-lookahead=40:info=0:log-level=error",
+            "-tag:v", "hvc1", "-pix_fmt", "yuv420p", path("open-sixteen.mp4"),
+        )
     finally:
         for temporary in (sound, leading):
             if os.path.exists(temporary):

@@ -49,6 +49,9 @@ import kotlin.math.roundToInt
  * that, so every time here is a fixed one, worked out from how `scripts/goldens/hdr_times.py` made
  * the clips, and none is what the platform says. Frame N has a grey of its own, far from its
  * neighbours', and a beep starts with frame 45.
+ *
+ * And videos in open groups of pictures (#502), where the last frames ahead of a key frame come
+ * after it in the file.
  */
 @OptIn(UnstableApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -140,6 +143,18 @@ class EditedTimesTest {
     /** That cut without edit lists, so frames 28 and 29 show. */
     private val leading = Edited("golden/edits/leading", -900_000, 2_100_000, fromUs = 33_333)
 
+    /** In open groups: frames 28 and 29 come after key frame 30 in the file, and so on. */
+    private val openGroups = Edited("golden/hdr/open-groups", 0, 3_000_000, hdr = true)
+
+    /** So do frames 18 to 33 after key frame 34, and 52 to 67 after key frame 68. */
+    private val openSixteen = Edited("golden/edits/open-sixteen", 0, 3_000_000)
+
+    /** Those two, and their frames round a key frame. */
+    private val roundKeyFrames = mapOf(
+        openGroups to (26..31) + (56..61),
+        openSixteen to (16..35).toList(),
+    )
+
     private val withBeep = listOf(
         untouched,
         cut,
@@ -183,14 +198,39 @@ class EditedTimesTest {
         }
     }
 
+    /** A clip may start on one of them, which that key frame alone can't give (#502). */
+    @Test
+    fun theCompositorDrawsTheFramesThatLeadAKeyFrame() {
+        for ((clip, frames) in roundKeyFrames) {
+            for (timeUs in frames.map(clip::frameUs)) {
+                assertFrame(clip, timeUs, drawn(file(clip), timeUs))
+            }
+        }
+    }
+
+    /** How the stills of HDR videos are drawn: they look for the key frame themselves (#502). */
+    @Test
+    fun aStillIsDrawnOfAFrameThatLeadsAKeyFrame() {
+        for ((clip, frames) in roundKeyFrames) {
+            val path = file(clip).path
+            for (timeUs in frames.map(clip::frameUs)) {
+                val still =
+                    VideoStills.draw(context, path, timeUs, true, SIZE.width, SIZE.height)
+                assertFrame(clip, timeUs, still)
+            }
+        }
+    }
+
     /**
      * Back to front, down to the cut: the group of pictures it lies in starts at a key frame below
      * 0. Picture k of the export is k / 30 s before the clip's end, on the edge of two frames.
-     * Ahead of a late picture's start, its first frame holds.
+     * Ahead of a late picture's start, its first frame holds. It doesn't freeze on a key frame that
+     * others lead (#502).
      */
     @Test
     fun aReversedClipShowsEveryFrameDownToTheCut() = runBlocking {
-        for (clip in listOf(untouched, cut, cutBehindKey, lateCutPicture)) {
+        val led = listOf(leadingCut, openGroups, openSixteen)
+        for (clip in listOf(untouched, cut, cutBehindKey, lateCutPicture) + led) {
             val export = export(clip, Speed(reverse = true))
             val greys = greys(export).also { export.delete() }
             val first = clip.frameAt(clip.fromUs)!!
@@ -199,7 +239,7 @@ class EditedTimesTest {
                 val either = listOf(FRAMES - k, FRAMES - k - 1).map {
                     it.coerceIn(first, FRAMES - 1)
                 }
-                either.none { abs(shown(it) - greys[k]) <= 8 }
+                either.none { abs(shown(it, clip.hdr) - greys[k]) <= 8 }
             }
             assertEquals("${clip.name}: $greys", emptyList<Int>(), wrong)
         }
