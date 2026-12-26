@@ -67,8 +67,8 @@ data class Speed(
     /** A Custom ramp's speeds, start to end. */
     val custom: List<Float>? = null,
     /** The part of the ramp the clip plays, in fractions of it (#22). */
-    val rampFrom: Float = 0f,
-    val rampTo: Float = 1f,
+    val rampFrom: Double = 0.0,
+    val rampTo: Double = 1.0,
     /** How many even steps the whole ramp plays in (`SpeedCurve.stepsFor`). */
     val rampSteps: Int = 32,
 )

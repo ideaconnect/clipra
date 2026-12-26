@@ -165,9 +165,9 @@ object SpeedCurve {
     private fun beside(speed: Speed, sourceSpanUs: Long, before: Boolean): List<Step> {
         val from = speed.rampFrom
         val to = speed.rampTo
-        val (partFrom, partTo) = if (before) 0f to from else to to 1f
-        val scale = sourceSpanUs / (to.toDouble() - from)
-        val partUs = ((partTo.toDouble() - partFrom) * scale).roundToLong()
+        val (partFrom, partTo) = if (before) 0.0 to from else to to 1.0
+        val scale = sourceSpanUs / (to - from)
+        val partUs = ((partTo - partFrom) * scale).roundToLong()
         val steps = steps(speed.copy(rampFrom = partFrom, rampTo = partTo), partUs).toMutableList()
         if (before) steps.reverse()
         val end = speedAt(speed, if (before) 0f else 1f).coerceAtLeast(MIN_SPEED.toDouble())
@@ -202,8 +202,8 @@ object SpeedCurve {
 
     /** The steps of the ramp in the clip's window, over its [sourceSpanUs] of media. */
     private fun steps(speed: Speed, sourceSpanUs: Long): List<Step> {
-        val from = speed.rampFrom.toDouble()
-        val to = speed.rampTo.toDouble()
+        val from = speed.rampFrom
+        val to = speed.rampTo
         if (sourceSpanUs <= 0 || to <= from) return emptyList()
         val count = speed.rampSteps.coerceIn(1, MAX_STEPS)
         val scale = sourceSpanUs / (to - from)

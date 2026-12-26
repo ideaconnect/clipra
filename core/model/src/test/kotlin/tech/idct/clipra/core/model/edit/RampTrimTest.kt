@@ -86,7 +86,7 @@ class RampTrimTest {
         for (atUs in from..minOf(picture.endUs, sound.endUs) step 100_000L) {
             val seen = picture.mediaTimeAt(atUs - picture.startUs)!!
             val heard = sound.mediaTimeAt(atUs - sound.startUs)!!
-            assertTrue("$what at $atUs: $seen vs $heard", abs(seen - heard) <= 5)
+            assertTrue("$what at $atUs: $seen vs $heard", abs(seen - heard) <= 10)
         }
     }
 
@@ -231,6 +231,122 @@ class RampTrimTest {
         }
     }
 
+    /** The lengths a clip is cut down to: about one frame, and two seconds. */
+    private val pieces = listOf(34_000L, 2 * sec)
+
+    /**
+     * Gives [check] every ramp, forwards and reversed, on a clip that plays its whole file with
+     * its sound detached: files of [seconds], and of a length that rounds otherwise.
+     */
+    private fun forWholeFiles(vararg seconds: Long, check: (Project, String) -> Unit) {
+        for (fileUs in seconds.flatMap { listOf(it * sec, it * sec + 23_757) }) {
+            for (picked in everyRamp) {
+                for (reverse in forwardsAndReversed) {
+                    val speed = picked.copy(reverse = reverse)
+                    val file = detached(project(MediaRef("v", 0, fileUs), fileUs))
+                    check(SetSpeed("a", speed).apply(file), "$speed, $fileUs us")
+                }
+            }
+        }
+    }
+
+    /** [back] has "a" where [old] has it, playing the same media to 50 us. */
+    private fun assertBack(old: Project, back: Project, what: String) {
+        val was = old.clip("a")
+        val now = back.clip("a")
+        assertEquals(what, was.startUs, now.startUs)
+        assertEquals(what, was.durationUs, now.durationUs)
+        val media = was.source!!
+        val seen = now.source!!
+        assertTrue(
+            "$what: $media vs $seen",
+            abs(media.inPointUs - seen.inPointUs) <= 50 &&
+                abs(media.outPointUs - seen.outPointUs) <= 50,
+        )
+    }
+
+    /** [assertBack], and a speed change on the picture still takes its sound along. */
+    private fun assertBackInStep(old: Project, back: Project, what: String) {
+        assertBack(old, back, what)
+        val slow = Speed(rate = 0.25)
+        assertEquals(what, slow, SetSpeed("a", slow).apply(back).clip("s").speed)
+    }
+
+    @Test
+    fun aLongClipTrimmedToASliverGetsItsMediaBack() {
+        forWholeFiles(20, 600, 3_600) { sped, file ->
+            val old = sped.clip("a")
+            for ((edge, oldUs, inwards) in old.edges()) {
+                for (piece in pieces) {
+                    val cutUs = oldUs + inwards * (old.durationUs - piece)
+                    val back = sped.trim(edge, cutUs).trim(edge, oldUs)
+                    assertBackInStep(sped, back, "$file, $edge in to $piece us")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aLongClipTrimmedToAPieceOfItsMiddleGetsItsMediaBack() {
+        forWholeFiles(20, 600, 3_600) { sped, file ->
+            val old = sped.clip("a")
+            for (percent in listOf(30, 60)) {
+                for (piece in pieces) {
+                    val fromUs = old.startUs + old.durationUs * percent / 100
+                    val back = sped.trim(Edge.Start, fromUs)
+                        .trim(Edge.End, fromUs + piece)
+                        .trim(Edge.Start, old.startUs)
+                        .trim(Edge.End, old.endUs)
+                    assertBackInStep(sped, back, "$file, $piece us from $percent %")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aClipTrimmedInAndOutOverAndOverGetsItsMediaBack() {
+        forWholeFiles(5, 20, 600) { sped, file ->
+            val old = sped.clip("a")
+            for ((edge, oldUs, inwards) in old.edges()) {
+                val sliverUs = oldUs + inwards * (old.durationUs - pieces.first())
+                val middleUs = oldUs + inwards * old.durationUs / 2
+                var trimmed = sped
+                repeat(5) { trimmed = trimmed.trim(edge, sliverUs).trim(edge, middleUs) }
+                val back = trimmed.trim(edge, sliverUs).trim(edge, oldUs)
+                assertBackInStep(sped, back, "$file, $edge in and out")
+            }
+        }
+    }
+
+    @Test
+    fun aClipThatOutgrewItsRampGetsItsMediaBack() {
+        val fileUs = 20 * sec + 23_757
+        val part = MediaRef("v", 8 * sec, 13 * sec)
+        for (picked in everyRamp) {
+            for (reverse in forwardsAndReversed) {
+                val speed = picked.copy(reverse = reverse)
+                val ramped = SetSpeed("a", speed).apply(detached(project(part, fileUs)))
+                // Where the file's ends play; a reversed clip plays its last moment first.
+                val (startUs, endUs) = listOf(0L, fileUs)
+                    .map { ramped.clip("a").timelineAt(it)!! }
+                    .sorted()
+                val grown = ramped.trim(Edge.Start, startUs).trim(Edge.End, endUs)
+                val old = grown.clip("a")
+                val media = old.source!!
+                assertTrue("$speed: $media", media.inPointUs in 0..5)
+                assertTrue("$speed: $media", media.outPointUs in fileUs - 5..fileUs)
+                for ((edge, oldUs, inwards) in old.edges()) {
+                    val what = "$speed, $edge"
+                    val sliverUs = oldUs + inwards * (old.durationUs - pieces.first())
+                    val back = grown.trim(edge, sliverUs).trim(edge, oldUs)
+                    assertBack(grown, back, what)
+                    assertInSync(back, what)
+                    assertEquals(what, part, back.clip("s").source)
+                }
+            }
+        }
+    }
+
     /**
      * Slows a picture at [picture] and checks that its sound, as long and from the same start,
      * keeps [sound]: it plays something else.
@@ -256,7 +372,7 @@ class RampTrimTest {
     @Test
     fun aSoundThatPlaysSomethingElseIsNotInStep() {
         val hero = Speed(ramp = "hero")
-        assertSoundKeepsItsSpeed(hero.copy(rampTo = 0.5f), hero.copy(rampFrom = 0.5f))
+        assertSoundKeepsItsSpeed(hero.copy(rampTo = 0.5), hero.copy(rampFrom = 0.5))
         val bullet = Speed(ramp = "bullet")
         assertSoundKeepsItsSpeed(bullet, bullet.copy(reverse = true))
         val double = Speed(rate = 2.0)

@@ -56,8 +56,8 @@ private fun Clip.playsAs(other: Clip): Boolean {
         abs(a.inPointUs - b.inPointUs) <= ROUNDING_US &&
         abs(a.outPointUs - b.outPointUs) <= ROUNDING_US &&
         speed.copy(rampFrom = other.speed.rampFrom, rampTo = other.speed.rampTo) == other.speed &&
-        abs(speed.rampFrom - other.speed.rampFrom) <= 0.001f &&
-        abs(speed.rampTo - other.speed.rampTo) <= 0.001f
+        abs(speed.rampFrom - other.speed.rampFrom) <= 0.001 &&
+        abs(speed.rampTo - other.speed.rampTo) <= 0.001
 }
 
 /** Shifts [clipIds] by [deltaUs] on their own layers, refusing overlaps and locked layers. */
