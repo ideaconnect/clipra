@@ -37,13 +37,9 @@ internal object VideoStills {
             val track = checkNotNull(extractor.videoTrack()) { "No picture in $source" }
             size = fitted(extractor.getTrackFormat(track).shownSize(), maxWidth, maxHeight)
             val offset = extractor.selectTimed(context, source, track)
-            atUs = if (exact) {
-                // The compositor draws nothing before the first picture, a key frame.
-                val mode = MediaExtractor.SEEK_TO_PREVIOUS_SYNC
-                maxOf(timeUs, extractor.keyFrameUs(timeUs, mode, offset))
-            } else {
-                extractor.keyFrameUs(timeUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC, offset)
-            }
+            val keyUs = extractor.keyFrameUs(timeUs, exact, offset)
+            // The compositor draws nothing before the first picture, a key frame.
+            atUs = if (exact) maxOf(timeUs, keyUs) else keyUs
         } finally {
             extractor.release()
         }
@@ -65,10 +61,21 @@ internal object VideoStills {
         return still
     }
 
-    /** The time of the key frame a seek to [timeUs] in [mode] reaches, or of the next one. */
-    private fun MediaExtractor.keyFrameUs(timeUs: Long, mode: Int, offset: TrackOffset): Long {
+    /**
+     * The time of the key frame nearest to [timeUs], or, when [exact], of the one that the frame
+     * there is decoded from; of the next one where a seek finds none.
+     */
+    private fun MediaExtractor.keyFrameUs(
+        timeUs: Long,
+        exact: Boolean,
+        offset: TrackOffset,
+    ): Long {
         val seekUs = offset.toExtractor(timeUs)
-        seekTo(seekUs, mode)
+        if (exact) {
+            seekToKeyFrameOf(seekUs)
+        } else {
+            seekTo(seekUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+        }
         if (sampleTrackIndex < 0) seekTo(seekUs, MediaExtractor.SEEK_TO_NEXT_SYNC)
         return if (sampleTrackIndex < 0) timeUs else offset.toFile(sampleTime)
     }

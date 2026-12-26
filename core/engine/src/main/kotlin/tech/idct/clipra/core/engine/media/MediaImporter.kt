@@ -107,7 +107,8 @@ class MediaImporter @Inject constructor(
      * Deletes what an older Clipra made wrong of each of [media]: everything, where it went by
      * times that aren't the file's (#437), got what the edit lists cut off a sound wrong (#441,
      * #448), showed what they cut off a late picture (#450) or made a proxy of a late picture that
-     * began too early (#452), or the darker or flat pictures of an HDR video (ADR 0009, point 6).
+     * began too early (#452), or the darker or flat pictures of an HDR video (ADR 0009, point 6),
+     * or else the reversed copies of a video that needs no proxy, which may have frozen (#502).
      * Whoever asks for files that are missing calls this before, or it finds the old ones and makes
      * more from them. Each media is looked at once, and one that can't be read keeps its files
      * until it can. Reads the originals, so this runs off the main thread.
@@ -124,7 +125,12 @@ class MediaImporter @Inject constructor(
         }
     }
 
-    /** What an older Clipra made wrong of [asset]; null when its original has nothing to read. */
+    /**
+     * What an older Clipra made wrong of [asset]; null when its original has nothing to read. Only
+     * the order of all of a video's frames would say whether its reversed copies froze (#502), so
+     * the good ones go too, and are made again in the background. Those of a video that needs a
+     * proxy were made from that, in which no frame leads a key frame.
+     */
     private fun outdated(asset: MediaAsset): MediaCache.Outdated? =
         MediaSources.read(context, asset.uri) {
             val video = videoFormat()
@@ -132,7 +138,8 @@ class MediaImporter @Inject constructor(
                 video == null && (asset.kind == MediaKind.Video || soundMime() == null) -> null
                 hadWrongTimes(context, asset.uri) -> MediaCache.Outdated.Everything
                 video?.hdrSignal() != null -> MediaCache.Outdated.Pictures
-                else -> MediaCache.Outdated.Nothing
+                video == null || ProxyGenerator.needsProxy(asset) -> MediaCache.Outdated.Nothing
+                else -> MediaCache.Outdated.ReversedCopies
             }
         }
 

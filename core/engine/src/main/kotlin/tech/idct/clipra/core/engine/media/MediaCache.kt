@@ -30,6 +30,12 @@ class MediaCache(private val root: File) {
     internal enum class Outdated {
         Nothing,
 
+        /**
+         * The reversed copies of a video that needs no proxy: made from the original, they froze
+         * on a key frame that other frames lead (#502).
+         */
+        ReversedCopies,
+
         /** The pictures of an HDR video, made with another tone mapping (ADR 0009, point 6). */
         Pictures,
 
@@ -57,6 +63,7 @@ class MediaCache(private val root: File) {
             if (isRenewed(mediaId)) return
             val files = when (old) {
                 Outdated.Nothing -> emptyList()
+                Outdated.ReversedCopies -> reversedCopiesOf(mediaId)
                 Outdated.Pictures -> picturesOf(mediaId)
                 Outdated.Everything -> filesOf(mediaId)
             }
@@ -76,12 +83,15 @@ class MediaCache(private val root: File) {
      * filmstrip's folder, since a frame may be on its way into it, and nothing that isn't a
      * picture, such as the reversed sound beside the reversed copies.
      */
-    private fun picturesOf(mediaId: String): List<File> {
-        val reversed = File(root, REVERSED).listFiles { file ->
+    private fun picturesOf(mediaId: String): List<File> =
+        listOf(proxy(mediaId), thumbnail(mediaId)) + filmstrip(mediaId) +
+            reversedCopiesOf(mediaId)
+
+    /** The pictures of reversed clips of [mediaId] ([reversedVideo]), whatever they play. */
+    private fun reversedCopiesOf(mediaId: String): List<File> =
+        File(root, REVERSED).listFiles { file ->
             file.name.startsWith("$mediaId-") && file.name.endsWith(".mp4")
-        }.orEmpty()
-        return listOf(proxy(mediaId), thumbnail(mediaId)) + filmstrip(mediaId) + reversed
-    }
+        }.orEmpty().toList()
 
     /** Every finished file of [mediaId], of whatever kind; one still being written stays. */
     private fun filesOf(mediaId: String): List<File> {
@@ -209,8 +219,9 @@ class MediaCache(private val root: File) {
 
         /**
          * The version of what the notes stand for: the tone mapping (`ToneMapping`) of HDR videos'
-         * pictures, and the times all files are kept by (`TrackOffset`). A new one has each media
-         * whose original is there looked at again, once.
+         * pictures, the times all files are kept by (`TrackOffset`), and the key frames reversed
+         * copies are read from (`keyFrameOf`). A new one has each media whose original is there
+         * looked at again, once.
          */
         private const val RENEWED = 1
 

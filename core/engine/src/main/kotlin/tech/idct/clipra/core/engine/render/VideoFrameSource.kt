@@ -3,7 +3,6 @@ package tech.idct.clipra.core.engine.render
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.media.MediaCodec
-import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.ConditionVariable
 import android.os.Handler
@@ -206,9 +205,9 @@ internal class VideoFrameSource(
     }
 
     /**
-     * Moves to the last key frame at or before [timeUs] (the first one when none is), for
-     * reading frame by frame with [nextFrameUs]. Returns that key frame's time, below 0 when the
-     * video was cut after it.
+     * Moves to the key frame that the frame at [timeUs] is decoded from (the first one when none
+     * shows by then), for reading frame by frame with [nextFrameUs]. Returns that key frame's
+     * time, below 0 when the video was cut after it.
      */
     fun seekToKeyFrame(timeUs: Long): Long {
         seekTo(timeUs)
@@ -418,13 +417,10 @@ internal class VideoFrameSource(
             codec.flush()
         }
         inputQueued = false
-        extractor.seekTo(offset.toExtractor(timeUs), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-        // At the end of the file the extractor has no track, and -1 for the time.
-        val keyUs =
-            if (extractor.sampleTrackIndex < 0) NONE else offset.toFile(extractor.sampleTime)
+        val keyUs = extractor.seekToKeyFrameOf(offset.toExtractor(timeUs))?.let(offset::toFile)
         inputDone = false
         synchronized(lock) {
-            seekKeyUs = keyUs
+            seekKeyUs = keyUs ?: NONE
             seekRequestUs = NONE
             lock.notifyAll()
         }
