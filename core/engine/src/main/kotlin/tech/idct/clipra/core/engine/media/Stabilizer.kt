@@ -71,32 +71,39 @@ class Stabilizer @Inject constructor(
 ) {
     private val locks = ConcurrentHashMap<String, Any>()
     private val working = MutableStateFlow<Map<String, Float>>(emptyMap())
-    private val unreadable = MutableStateFlow<Set<String>>(emptySet())
+    private val unreadable = FailedMedia(context, cache)
 
     /** The media being analysed, with how far along (0 to 1). */
     val progress: StateFlow<Map<String, Float>> = working.asStateFlow()
 
-    /** The media whose analysis failed since the app started. */
-    val failed: StateFlow<Set<String>> = unreadable.asStateFlow()
+    /** The media whose last analysis failed, since the app started. */
+    val failed: StateFlow<Set<String>> = unreadable.ids
 
     /** The camera motion of [asset], once it is known. */
     fun motion(asset: MediaAsset): CameraMotion? = cached(cache.stabilize(asset.id))
 
-    /** Analyses [asset] in the background unless that is done (WorkManager, once per media). */
+    /**
+     * Analyses [asset] in the background unless that is done (WorkManager, once per media),
+     * also after an analysis that failed.
+     */
     fun request(asset: MediaAsset) {
         if (asset.kind != MediaKind.Video || cache.stabilize(asset.id).exists()) return
-        unreadable.update { it - asset.id }
-        StabilizeWorker.enqueue(context, asset)
+        StabilizeWorker.enqueue(context, asset, again = unreadable.forget(asset))
     }
 
     /** Stops the analysis of [asset], if it is running. */
     fun cancel(asset: MediaAsset) = StabilizeWorker.cancel(context, asset)
 
-    /** Requests the analysis of every stabilized clip, such as after the cache was cleared. */
+    /**
+     * Requests the analysis of every stabilized clip, such as after the cache was cleared. A
+     * media whose analysis failed is left until there is another file to read (#500).
+     */
     fun requestAll(project: Project) {
         for (clip in project.layers.flatMap { it.clips }) {
             if (clip.stabilize == null) continue
-            clip.source?.let { project.asset(it.mediaId) }?.let(::request)
+            clip.source?.let { project.asset(it.mediaId) }
+                ?.takeUnless(unreadable::holds)
+                ?.let(::request)
         }
     }
 
@@ -135,18 +142,20 @@ class Stabilizer @Inject constructor(
     fun prepare(asset: MediaAsset, stopped: () -> Boolean = { false }): Boolean =
         synchronized(locks.getOrPut(asset.id) { Any() }) {
             if (cache.stabilize(asset.id).exists()) return true
+            val tried = unreadable.file(asset)
             working.update { it + (asset.id to 0f) }
             try {
                 val motion = analyse(asset, stopped)
                 if (motion == null) {
-                    if (!stopped()) unreadable.update { it + asset.id }
+                    if (!stopped()) unreadable.add(asset, tried)
                     return false
                 }
                 write(cache.stabilize(asset.id), motion)
+                unreadable.forget(asset)
                 cache.voiceReady()
                 true
             } catch (_: Exception) {
-                unreadable.update { it + asset.id }
+                unreadable.add(asset, tried)
                 false
             } finally {
                 working.update { it - asset.id }
@@ -302,7 +311,8 @@ class StabilizeWorker @AssistedInject constructor(
         private const val KEY_HEIGHT = "height"
         private const val KEY_ROTATION = "rotation"
 
-        fun enqueue(context: Context, asset: MediaAsset) {
+        /** [again] after a failed analysis, whose work may still be ending: it is replaced. */
+        fun enqueue(context: Context, asset: MediaAsset, again: Boolean = false) {
             val request = OneTimeWorkRequestBuilder<StabilizeWorker>()
                 .setInputData(
                     workDataOf(
@@ -315,8 +325,9 @@ class StabilizeWorker @AssistedInject constructor(
                     ),
                 )
                 .build()
+            val policy = if (again) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
             WorkManager.getInstance(context)
-                .enqueueUniqueWork("stabilize-${asset.id}", ExistingWorkPolicy.KEEP, request)
+                .enqueueUniqueWork("stabilize-${asset.id}", policy, request)
         }
 
         /** Cancels the analysis of [asset], if it is running. */

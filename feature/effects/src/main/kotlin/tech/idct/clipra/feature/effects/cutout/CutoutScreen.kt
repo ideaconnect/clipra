@@ -56,6 +56,7 @@ import tech.idct.clipra.core.designsystem.component.HeaderNavigation
 import tech.idct.clipra.core.designsystem.component.LabelledSlider
 import tech.idct.clipra.core.designsystem.component.PrimaryButton
 import tech.idct.clipra.core.designsystem.component.ScreenHeader
+import tech.idct.clipra.core.designsystem.component.SecondaryButton
 import tech.idct.clipra.core.designsystem.component.Segment
 import tech.idct.clipra.core.designsystem.component.SegmentedControl
 import tech.idct.clipra.core.designsystem.component.SegmentedStyle
@@ -82,13 +83,16 @@ class CutoutActions(
     val onChroma: (Boolean) -> Unit = {},
     /** The colour at a point of the clip's own picture (0 to 1 across and down). */
     val onPick: (x: Float, y: Float) -> Long? = { _, _ -> null },
+    /** Searches for people again after the search failed (#500). */
+    val onRetry: () -> Unit = {},
 )
 
 /**
  * The Cutout board (#50, #51): the preview with how the search for people stands, Remove
  * background (AI) or Chroma key, what shows behind the subject (the layer below, a blur of the
  * clip, nothing, or a colour), then Edge refine and Hair detail, or the key colour (picked from
- * the clip's Original with the eyedropper), Similarity, Smoothness and Spill removal.
+ * the clip's Original with the eyedropper), Similarity, Smoothness and Spill removal. After a
+ * search that failed (#500), why and Try again come first under the two tabs.
  */
 @Composable
 fun CutoutScreen(
@@ -194,6 +198,10 @@ fun CutoutScreen(
                     .padding(top = 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                // Above the options: under the sliders, a small phone would have to be scrolled.
+                if (key == null && state.search == PersonSearch.Failed) {
+                    SearchFailed(actions.onRetry)
+                }
                 Text(
                     text = stringResource(R.string.effects_cutout_behind),
                     style = type.sectionLabel,
@@ -242,6 +250,22 @@ fun CutoutScreen(
             .background(colors.background)
             .safeDrawingPadding()
             .testTag("screen:Cutout"),
+    )
+}
+
+/** Why there is no cutout after a search that failed, and Try again. */
+@Composable
+private fun SearchFailed(onRetry: () -> Unit) {
+    Text(
+        text = stringResource(R.string.effects_cutout_failed_message),
+        style = ClipraTheme.typography.body,
+        color = ClipraTheme.colors.textPrimary,
+        modifier = Modifier.testTag("cutout-failed"),
+    )
+    SecondaryButton(
+        text = stringResource(R.string.effects_cutout_retry),
+        onClick = onRetry,
+        modifier = Modifier.testTag("cutout-retry"),
     )
 }
 
@@ -426,11 +450,14 @@ private fun SearchChip(search: PersonSearch?, modifier: Modifier = Modifier) {
         PersonSearch.Found -> stringResource(R.string.effects_cutout_found)
 
         PersonSearch.NotFound -> stringResource(R.string.effects_cutout_not_found)
+
+        PersonSearch.Failed -> stringResource(R.string.effects_cutout_failed)
     }
+    val quiet = search == PersonSearch.NotFound || search == PersonSearch.Failed
     Text(
         text = text,
         style = ClipraTheme.typography.meta,
-        color = if (search == PersonSearch.NotFound) colors.textSecondary else colors.accent,
+        color = if (quiet) colors.textSecondary else colors.accent,
         modifier = modifier
             .clip(ClipraTheme.shapes.thumb)
             .background(colors.background.copy(alpha = 0.8f))

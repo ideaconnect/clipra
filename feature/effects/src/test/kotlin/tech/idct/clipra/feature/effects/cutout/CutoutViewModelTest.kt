@@ -52,11 +52,13 @@ import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.Recordings
 import tech.idct.clipra.core.model.SharedCopies
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The search for people on the Cutout board (#240): opening the board starts it, switching to
  * Chroma key stops it unless another clip of the same media cuts its people out, and switching
- * back to Remove background starts it again.
+ * back to Remove background starts it again. A search that failed (#500) is said so, and Try
+ * again or opening the board once more starts another.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
@@ -74,6 +76,14 @@ class CutoutViewModelTest {
      * and a GC would end it (#389).
      */
     private val never = CompletableDeferred<ListenableWorker.Result>()
+
+    /** The searches made so far: WorkManager forgets a finished one as the next is queued. */
+    private val searched = AtomicInteger()
+
+    /** The worker of the [n]th search, from 1; by default it waits, as on a long clip. */
+    private var searchWorker: (Context, WorkerParameters, n: Int) -> ListenableWorker =
+        { context, params, _ -> worker(context, params) { never.await() } }
+    private lateinit var cutouts: Cutouts
 
     /** The issue's 12 s green-screen take. */
     private val studio = MediaAsset(
@@ -95,9 +105,8 @@ class CutoutViewModelTest {
                 appContext: Context,
                 workerClassName: String,
                 workerParameters: WorkerParameters,
-            ): ListenableWorker = object : CoroutineWorker(appContext, workerParameters) {
-                override suspend fun doWork(): Result = never.await()
-            }
+            ): ListenableWorker =
+                searchWorker(appContext, workerParameters, searched.incrementAndGet())
         }
         WorkManagerTestInitHelper.initializeTestWorkManager(
             context,
@@ -107,6 +116,7 @@ class CutoutViewModelTest {
                 .build(),
         )
         cache = MediaCache(folder.newFolder("cache"))
+        cutouts = Cutouts(context, cache)
     }
 
     @After
@@ -164,6 +174,98 @@ class CutoutViewModelTest {
         assertEquals(0, searching())
     }
 
+    @Test
+    fun aFailedSearchIsSaidSoAndTryAgainStartsAnother() {
+        // Robolectric has no LiteRT, so the first search fails. Its work is still ending when
+        // Try again asks, as it is for a moment on a phone.
+        searchWorker = { context, params, n ->
+            worker(context, params) {
+                if (n == 1) runCatching { cutouts.prepare(studio) }
+                never.await()
+            }
+        }
+        val board = open(take("take"))
+        board.awaitState { it.search == PersonSearch.Failed }
+
+        board.retry()
+
+        board.awaitState { it.search == PersonSearch.Finding(0f) }
+        assertEquals(2, searched.get())
+        assertEquals(1, searching())
+    }
+
+    @Test
+    fun aSearchThatWaitsForItsTurnHasNotFailed() {
+        val board = open(take("take"))
+        board.awaitState { it.clip?.cutout == Cutout() }
+
+        assertEquals(1, searching())
+        assertEquals(PersonSearch.Finding(0f), board.state.value.search)
+    }
+
+    @Test
+    fun openingTheBoardAgainSearchesAFailedMediaAgain() {
+        failTheFirstSearch()
+        open(take("take")).awaitState { it.search == PersonSearch.Failed }
+
+        val again = open(take("take", cutout = Cutout()))
+
+        again.awaitSecondSearch()
+    }
+
+    @Test
+    fun goingBackFromChromaKeySearchesAFailedMediaAgain() {
+        failTheFirstSearch()
+        val board = open(take("take"))
+        board.awaitState { it.search == PersonSearch.Failed }
+        board.setChroma(true)
+        board.awaitState { it.cutout.key != null }
+
+        board.setChroma(false)
+
+        board.awaitSecondSearch()
+    }
+
+    @Test
+    fun askingDuringASearchStartsNoOther() {
+        val board = open(take("take"))
+        board.awaitState { it.clip?.cutout == Cutout() }
+        val running = searches().single().id
+
+        cutouts.request(studio)
+
+        assertEquals(1, searching())
+        assertEquals(running, searches().single().id)
+        assertEquals(1, searched.get())
+    }
+
+    private fun worker(
+        context: Context,
+        params: WorkerParameters,
+        work: suspend () -> ListenableWorker.Result,
+    ): ListenableWorker = object : CoroutineWorker(context, params) {
+        override suspend fun doWork(): Result = work()
+    }
+
+    /** The first search is the real one, which fails here and ends; a later one waits. */
+    private fun failTheFirstSearch() {
+        searchWorker = { context, params, n ->
+            if (n == 1) {
+                CutoutWorker(context, params, cutouts)
+            } else {
+                worker(context, params) { never.await() }
+            }
+        }
+    }
+
+    /**
+     * Waits until the board is searching a second time. The state alone is not enough: it says
+     * so once the media is no longer failed, and while the first work is still ending, the
+     * second worker is made a moment later.
+     */
+    private fun CutoutViewModel.awaitSecondSearch() =
+        awaitState { it.search == PersonSearch.Finding(0f) && searched.get() == 2 }
+
     /** The Cutout board on the first of [clips], in a project with the green-screen take. */
     private fun open(vararg clips: Clip): CutoutViewModel {
         val project = Project(
@@ -172,7 +274,7 @@ class CutoutViewModelTest {
             media = listOf(studio),
             layers = listOf(Layer("L1", clips = clips.toList())),
         )
-        val files = ProjectFiles(folder.newFolder("projects")).apply { write(project) }
+        val files = ProjectFiles(folder.newFolder()).apply { write(project) }
         val copies = SharedCopies(File(folder.root, "shared"))
         val recordings = Recordings(File(folder.root, Recordings.FOLDER))
         val repository =
@@ -180,7 +282,7 @@ class CutoutViewModelTest {
         return CutoutViewModel(
             context = context,
             projects = OpenProjects(repository, scope),
-            cutouts = Cutouts(context, cache),
+            cutouts = cutouts,
             mediaCache = cache,
             appScope = scope,
             savedState = SavedStateHandle(mapOf("projectId" to "green", "clipId" to clips[0].id)),

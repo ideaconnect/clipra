@@ -42,17 +42,24 @@ class Cutouts @Inject constructor(
 ) {
     private val locks = ConcurrentHashMap<String, Any>()
     private val working = MutableStateFlow<Map<String, Float>>(emptyMap())
+    private val unreadable = FailedMedia(context, cache)
 
     /** The media being worked on, with how far along (0 to 1). */
     val progress: StateFlow<Map<String, Float>> = working.asStateFlow()
 
+    /** The media whose last search failed, since the app started. */
+    val failed: StateFlow<Set<String>> = unreadable.ids
+
     /** The masks of [asset], once they are made. */
     fun masks(asset: MediaAsset): CutoutMasks? = CutoutMasks.cached(cache.cutout(asset.id))
 
-    /** Makes the masks in the background unless they are there (WorkManager, once per media). */
+    /**
+     * Makes the masks in the background unless they are there (WorkManager, once per media),
+     * also after a search that failed.
+     */
     fun request(asset: MediaAsset) {
         if (cache.cutout(asset.id).exists()) return
-        CutoutWorker.enqueue(context, asset)
+        CutoutWorker.enqueue(context, asset, again = unreadable.forget(asset))
     }
 
     /**
@@ -63,12 +70,15 @@ class Cutouts @Inject constructor(
 
     /**
      * Requests the masks of every clip with a person cutout, such as after the cache was cleared.
-     * A chroma key (#51) needs none.
+     * A chroma key (#51) needs none. A media whose search failed is left until there is another
+     * file to read (#500).
      */
     fun requestAll(project: Project) {
         for (clip in project.layers.flatMap { it.clips }) {
             if (clip.cutout == null || clip.cutout?.key != null) continue
-            clip.source?.let { project.asset(it.mediaId) }?.let(::request)
+            clip.source?.let { project.asset(it.mediaId) }
+                ?.takeUnless(unreadable::holds)
+                ?.let(::request)
         }
     }
 
@@ -79,9 +89,11 @@ class Cutouts @Inject constructor(
     fun prepare(asset: MediaAsset, stopped: () -> Boolean = { false }): Boolean =
         synchronized(locks.getOrPut(asset.id) { Any() }) {
             if (cache.cutout(asset.id).exists()) return true
+            val tried = unreadable.file(asset)
             working.update { it + (asset.id to 0f) }
+            var made = false
             try {
-                val made = SelfieSegmenter(context).use { segmenter ->
+                made = SelfieSegmenter(context).use { segmenter ->
                     CutoutMasks.Writer(cache.cutout(asset.id)).use { writer ->
                         val done = if (asset.kind == MediaKind.Photo) {
                             photo(asset, segmenter, writer)
@@ -97,6 +109,13 @@ class Cutouts @Inject constructor(
             } catch (_: Exception) {
                 false
             } finally {
+                // Here, so that an Error (out of memory) counts too, and before the progress
+                // goes, so that no one sees a search that is neither running nor failed.
+                if (made) {
+                    unreadable.forget(asset)
+                } else if (!stopped()) {
+                    unreadable.add(asset, tried)
+                }
                 working.update { it - asset.id }
             }
         }
@@ -203,7 +222,8 @@ class CutoutWorker @AssistedInject constructor(
         /** The unique work that makes the masks of media [mediaId]. */
         fun name(mediaId: String): String = "cutout-$mediaId"
 
-        fun enqueue(context: Context, asset: MediaAsset) {
+        /** [again] after a failed search, whose work may still be ending: it is replaced. */
+        fun enqueue(context: Context, asset: MediaAsset, again: Boolean = false) {
             val request = OneTimeWorkRequestBuilder<CutoutWorker>()
                 .setInputData(
                     workDataOf(
@@ -217,8 +237,8 @@ class CutoutWorker @AssistedInject constructor(
                     ),
                 )
                 .build()
-            WorkManager.getInstance(context)
-                .enqueueUniqueWork(name(asset.id), ExistingWorkPolicy.KEEP, request)
+            val policy = if (again) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+            WorkManager.getInstance(context).enqueueUniqueWork(name(asset.id), policy, request)
         }
 
         /** Cancels making the masks of [asset], if it is queued or running. */

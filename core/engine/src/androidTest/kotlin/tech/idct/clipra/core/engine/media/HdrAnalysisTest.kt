@@ -139,7 +139,9 @@ class HdrAnalysisTest {
             assertFalse(name, stabilizer.prepare(asset))
             assertEquals(setOf(name), stabilizer.failed.value)
             assertFalse(name, cache.stabilize(asset.id).exists())
-            assertFalse(name, Cutouts(context, cache).prepare(asset))
+            val cutouts = Cutouts(context, cache)
+            assertFalse(name, cutouts.prepare(asset))
+            assertEquals(setOf(name), cutouts.failed.value)
             assertFalse(name, cache.cutout(asset.id).exists())
             val faces = runCatching { FaceTracks(context, cache).find(asset, whole(asset)) }
             assertNull(name, faces.getOrNull())
