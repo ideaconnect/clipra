@@ -70,11 +70,13 @@ internal class VideoFrameSource(
         private set
 
     private val frameAvailable = ConditionVariable()
+
+    // Ahead of the surfaces: a file that can't be opened leaves none behind.
+    private val extractor = MediaSources.open(context, path)
     private val surfaceTexture = SurfaceTexture(textureId).apply {
         setOnFrameAvailableListener({ frameAvailable.open() }, callbackHandler)
     }
     private val surface = Surface(surfaceTexture)
-    private val extractor = MediaSources.open(context, path)
 
     /**
      * From the extractor's times, which the codec is fed and gives back, to the file's, which
@@ -118,17 +120,25 @@ internal class VideoFrameSource(
     private class Decoded(val index: Int, val timeUs: Long)
 
     init {
-        val track = checkNotNull(extractor.videoTrack()) { "No picture in $path" }
-        offset = extractor.selectTimed(context, path, track)
-        val format = extractor.getTrackFormat(track)
-        val rotation = format.getIntegerOrDefault(MediaFormat.KEY_ROTATION)
-        val rawWidth = format.getInteger(MediaFormat.KEY_WIDTH)
-        val rawHeight = format.getInteger(MediaFormat.KEY_HEIGHT)
-        width = if (rotation % 180 == 0) rawWidth else rawHeight
-        height = if (rotation % 180 == 0) rawHeight else rawWidth
-        hdr = format.hdrSignal()
-        codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
-        codec.configure(format, surface, null, 0)
+        // When this throws, nobody gets an object to release (#504).
+        var made: MediaCodec? = null
+        try {
+            val track = checkNotNull(extractor.videoTrack()) { "No picture in $path" }
+            offset = extractor.selectTimed(context, path, track)
+            val format = extractor.getTrackFormat(track)
+            val rotation = format.getIntegerOrDefault(MediaFormat.KEY_ROTATION)
+            val rawWidth = format.getInteger(MediaFormat.KEY_WIDTH)
+            val rawHeight = format.getInteger(MediaFormat.KEY_HEIGHT)
+            width = if (rotation % 180 == 0) rawWidth else rawHeight
+            height = if (rotation % 180 == 0) rawHeight else rawWidth
+            hdr = format.hdrSignal()
+            codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+            made = codec
+            codec.configure(format, surface, null, 0)
+        } catch (e: Throwable) {
+            close(made)
+            throw e
+        }
         // The decoder thread starts the codec at the first seek. From here on it owns the
         // extractor and every call that feeds the codec or takes frames out of it.
         decoder.start()
@@ -251,7 +261,12 @@ internal class VideoFrameSource(
             // and the rest is still to be released.
             Log.w("VideoFrameSource", "The decoder failed as it stopped", e)
         }
-        codec.release()
+        close(codec)
+    }
+
+    /** Releases what the file was opened with; [codec] is null when no decoder was made. */
+    private fun close(codec: MediaCodec?) {
+        codec?.release()
         extractor.release()
         surface.release()
         surfaceTexture.release()
