@@ -611,6 +611,33 @@ class TransitionCommandsTest {
     }
 
     @Test
+    fun theFitDoesNotDependOnTheOrderTheTransitionsAreSavedIn() {
+        // a (3 s) | b (1 s) | c (0.2 s) | d (3 s), with 1.6 s saved on all three cuts.
+        val chain = project.copy(
+            layers = listOf(
+                Layer(
+                    "L1",
+                    clips = listOf(
+                        clip("a", 0, 3 * sec),
+                        clip("b", 3 * sec, sec),
+                        clip("c", 4 * sec, 200_000),
+                        clip("d", 4_200_000, 3 * sec),
+                    ),
+                ),
+            ),
+        )
+        val saved = listOf(3 * sec, 4 * sec, 4_200_000).map {
+            Transition("at$it", "L1", it, "dissolve", 1_600_000)
+        }
+        val (listed, reversed) = listOf(saved, saved.reversed()).map { order ->
+            val history = EditHistory(chain.copy(transitions = order))
+            history.apply(SetLayerHidden("L1", true))
+            history.project.transitions.sortedBy { it.cutTimeUs }.map { it.durationUs }
+        }
+        assertEquals(listed, reversed)
+    }
+
+    @Test
     fun oddLengthsDoNotOverlapByAMicrosecond() {
         val history = EditHistory(around(500_001))
         history.apply(dissolve(3 * sec, 433_333))
