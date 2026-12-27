@@ -2,15 +2,18 @@ package tech.idct.clipra.core.model.edit
 
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.Easing
+import tech.idct.clipra.core.model.Keyframe
 import tech.idct.clipra.core.model.Keyframed
 import tech.idct.clipra.core.model.Mask
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.keyframeAt
 import tech.idct.clipra.core.model.maskAt
 import tech.idct.clipra.core.model.maskKeyframed
+import tech.idct.clipra.core.model.mediaTimeAt
 import tech.idct.clipra.core.model.movedKeyframe
 import tech.idct.clipra.core.model.opacityAt
 import tech.idct.clipra.core.model.shifted
+import tech.idct.clipra.core.model.timelineAt
 import tech.idct.clipra.core.model.transformAt
 import tech.idct.clipra.core.model.withKeyframe
 import tech.idct.clipra.core.model.withoutKeyframe
@@ -98,3 +101,37 @@ internal fun Clip.withKeyframesShifted(byUs: Long): Clip = copy(
     opacity = opacity.shifted(byUs),
     maskKeyframes = maskKeyframes.map { it.copy(timeUs = it.timeUs + byUs) },
 )
+
+/**
+ * Every keyframe where this clip plays its picture now, after a new speed or Reverse (#514).
+ * [before] is the clip as it was. Keyframes in the clip stay in it; those a split or trim left
+ * outside stay outside.
+ */
+internal fun Clip.withKeyframesRetimed(before: Clip): Clip {
+    // The speed it has already: rounding alone would move keyframes, as an undo step.
+    if (speed == before.speed && durationUs == before.durationUs) return this
+
+    fun retimed(atUs: Long): Long {
+        val media = before.mediaTimeAt(atUs) ?: return atUs
+        val moved = (timelineAt(media) ?: return atUs) - startUs
+        // Rounding can put a keyframe at the clip's end just past it, where it has no marker.
+        return if (atUs in 0..before.durationUs) moved.coerceIn(0, durationUs) else moved
+    }
+
+    fun <T> List<Keyframe<T>>.retimed(): List<Keyframe<T>> {
+        val moved = map { it.copy(timeUs = retimed(it.timeUs)) }
+        if (speed.reverse == before.speed.reverse) return moved
+        // Turned round, each easing goes to the keyframe that is now the earlier one of its
+        // two. The last one shapes nothing and stays last, so Reverse twice changes nothing.
+        val shaping = moved.dropLast(1).asReversed() + moved.takeLast(1)
+        return moved.asReversed().zip(shaping) { keyframe, from ->
+            keyframe.copy(easing = from.easing)
+        }
+    }
+
+    return copy(
+        transform = transform.copy(keyframes = transform.keyframes.retimed()),
+        opacity = opacity.copy(keyframes = opacity.keyframes.retimed()),
+        maskKeyframes = maskKeyframes.retimed(),
+    )
+}
