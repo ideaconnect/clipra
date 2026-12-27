@@ -11,7 +11,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tech.idct.clipra.core.model.edit.Edge
 import tech.idct.clipra.core.model.edit.FreezeFrame
+import tech.idct.clipra.core.model.edit.SetSpeed
+import tech.idct.clipra.core.model.edit.TrimClip
 
 class ProjectJsonTest {
     private val projectJson = ProjectJson()
@@ -140,6 +143,21 @@ class ProjectJsonTest {
         for (id in listOf("c1", "c1-2", "t1", "t1-2")) {
             assertFalse(id, "frozenFrom" in clips.getValue(id))
         }
+    }
+
+    @Test
+    fun aRampsWindowIsKeptAndOneWithFewerDigitsOpens() {
+        val ramped = SetSpeed("c1", Speed(ramp = "hero")).apply(project)
+        val trimmed = TrimClip("c1", Edge.Start, 1_000_000).apply(ramped)
+
+        assertEquals(trimmed, projectJson.decode(projectJson.encode(trimmed)))
+
+        // As Clipra wrote it while the window was kept in floats (#512).
+        val older = """{"version":${ProjectJson.SCHEMA_VERSION},"id":"p1","name":"x","layers":""" +
+            """[{"id":"L1","clips":[{"id":"c1","type":"Video","startUs":0,"durationUs":34000,""" +
+            """"speed":{"ramp":"hero","rampFrom":0.9983153}}]}]}"""
+        val speed = projectJson.decode(older).findClip("c1")!!.second.speed
+        assertEquals(0.9983153, speed.rampFrom, 0.0)
     }
 
     @Test

@@ -32,8 +32,9 @@ const val MIN_CLIP_US: Long = 33_334
 
 /**
  * How far past its media's start or end a trim can come out and still mean that end (#510): a
- * speed rounds by microseconds, and the window of a ramp, kept in floats, by some tenths of a
- * millisecond.
+ * speed and the window of a ramp round by microseconds. A window with only a float's digits
+ * (saved by an earlier Clipra, or by a desktop Clipra that still keeps floats) can round by
+ * more than this (#512).
  */
 internal const val ROUNDING_US: Long = 1_000
 
@@ -293,7 +294,14 @@ data class TrimClip(val clipId: String, val edge: Edge, val toUs: Long) : EditCo
                 inPointUs = media.inPointUs.coerceAtLeast(0),
                 outPointUs = media.outPointUs.coerceAtMost(asset.durationUs),
             )
-            played.copy(startUs = start, source = inFile)
+            // What is cut off the media leaves the clip's window of a ramp too (#512).
+            val span = media.outPointUs - media.inPointUs
+            val head = inFile.inPointUs - media.inPointUs
+            val tail = media.outPointUs - inFile.outPointUs
+            // A reversed clip plays its media from the end.
+            val (before, after) = if (played.speed.reverse) tail to head else head to tail
+            val speed = SpeedCurve.window(played.speed, span, before, span - after)
+            played.copy(startUs = start, source = inFile, speed = speed)
         }
         return project.updateLayer(layer.id) { it.withClip(trimmed) }
     }
@@ -577,9 +585,9 @@ data class SetSpeed(val clipId: String, val speed: Speed) : EditCommand {
             speed.ramp == null -> speed
 
             speed.ramp != clip.speed.ramp ->
-                speed.copy(rampFrom = 0f, rampTo = 1f, rampSteps = SpeedCurve.stepsFor(span))
+                speed.copy(rampFrom = 0.0, rampTo = 1.0, rampSteps = SpeedCurve.stepsFor(span))
 
-            speed.rampFrom == 0f && speed.rampTo == 1f ->
+            speed.rampFrom == 0.0 && speed.rampTo == 1.0 ->
                 speed.copy(rampSteps = SpeedCurve.stepsFor(span))
 
             else -> speed
