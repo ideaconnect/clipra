@@ -9,7 +9,7 @@ import tech.idct.clipra.core.model.Cutout
 
 /** The clip's transform and opacity from its animation (#33), over its keyframed transform. */
 internal fun RenderClip.drawnMotionAt(timeUs: Long, live: LiveEdits?): Animations.Motion =
-    motionAt(timeUs, live?.transform(id) ?: transformAt(timeUs))
+    motionAt(timeUs, live?.transform(clipId) ?: transformAt(timeUs))
 
 /**
  * The opacity the clip draws with at [timeUs]: its keyframes, its animation and its dissolve in.
@@ -20,7 +20,7 @@ internal fun RenderClip.drawnOpacityAt(
     live: LiveEdits?,
     motion: Animations.Motion = drawnMotionAt(timeUs, live),
 ): Float {
-    val keyed = live?.opacity(id) ?: keyedOpacityAt(timeUs)
+    val keyed = live?.opacity(clipId) ?: keyedOpacityAt(timeUs)
     return opacityAt(timeUs, keyed * motion.opacity)
 }
 
@@ -30,6 +30,6 @@ internal fun RenderClip.drawnOpacityAt(
  */
 internal fun RenderClip.drawnCutout(live: LiveEdits?): Cutout? {
     val cut = cutout ?: return null
-    val settings = live?.cutout(id) ?: cut.settings
+    val settings = live?.cutout(clipId) ?: cut.settings
     return settings.takeIf { it.key != null || cut.masks != null }
 }
