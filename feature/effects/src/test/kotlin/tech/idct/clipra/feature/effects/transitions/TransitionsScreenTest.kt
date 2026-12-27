@@ -3,12 +3,20 @@ package tech.idct.clipra.feature.effects.transitions
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -67,6 +75,10 @@ class TransitionsScreenTest {
 
     private val picked = mutableListOf<String?>()
     private val easings = mutableListOf<Easing>()
+    private val durations = mutableListOf<Long>()
+
+    // What the screen shows; a test may change it while the screen is up.
+    private var shown by mutableStateOf(project)
 
     private fun show(
         category: TransitionCategory = TransitionCategory.All,
@@ -77,8 +89,8 @@ class TransitionsScreenTest {
             ClipraTheme {
                 TransitionsScreen(
                     state = TransitionsUiState(
-                        project = project,
-                        cut = project.cutAfter("sunset"),
+                        project = shown,
+                        cut = shown.cutAfter("sunset"),
                         transition = transition,
                         loaded = true,
                         category = category,
@@ -89,7 +101,7 @@ class TransitionsScreenTest {
                         onBack = {},
                         onCategory = {},
                         onPick = { picked += it },
-                        onDuration = {},
+                        onDuration = { durations += it },
                         onDurationDone = {},
                         onEasing = { easings += it },
                         onPlay = {},
@@ -99,6 +111,53 @@ class TransitionsScreenTest {
                 )
             }
         }
+    }
+
+    /** The cut after a 4 s clip, into one of [b] µs with a transition of [other] µs on its end. */
+    private fun around(b: Long, other: Long?) = project.copy(
+        layers = listOf(
+            Layer(
+                "L1",
+                clips = listOf(
+                    video("sunset", 0),
+                    video("tram", 4_000_000).copy(durationUs = b),
+                    video("bridge", 4_000_000 + b),
+                ),
+            ),
+        ),
+        transitions = listOfNotNull(
+            transition,
+            other?.let { Transition("u", "L1", 4_000_000 + b, "dissolve", it) },
+        ),
+    )
+
+    /** The duration the slider reports when it is moved to [seconds] on [project]. */
+    private fun slide(project: Project, seconds: Float): Long {
+        shown = project
+        compose.waitForIdle()
+        durations.clear()
+        compose.onNode(
+            hasAnyAncestor(hasTestTag("transition-duration")) and
+                SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress),
+        ).performSemanticsAction(SemanticsActions.SetProgress) { it(seconds) }
+        compose.waitForIdle()
+        return durations.single()
+    }
+
+    @Test
+    fun theSliderBesideAClipUnderATenthOfASecondReportsATenth() {
+        show()
+        // The command then fits the 0.1 s to what there is.
+        assertEquals(100_000L, slide(around(40_000, other = null), 1f))
+        assertEquals(100_000L, slide(around(90_000, other = 600_000), 2f))
+    }
+
+    @Test
+    fun theSliderEndsAtWhatTheOtherTransitionLeaves() {
+        show()
+        assertEquals(400_000L, slide(around(400_000, other = 400_000), 2f))
+        assertEquals(1_800_000L, slide(around(1_000_000, other = 200_000), 2f))
+        assertEquals(800_000L, slide(around(400_000, other = null), 2f))
     }
 
     private val options = RoborazziOptions(

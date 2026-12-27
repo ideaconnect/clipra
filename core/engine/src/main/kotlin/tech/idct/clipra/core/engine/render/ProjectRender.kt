@@ -17,6 +17,7 @@ import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.TextSpec
 import tech.idct.clipra.core.model.VoiceCleanup
 import tech.idct.clipra.core.model.cuts
+import tech.idct.clipra.core.model.maxTransitionUs
 import tech.idct.clipra.core.model.timelineAt
 
 /**
@@ -188,7 +189,8 @@ object ProjectRender {
 
     /**
      * The layer's transitions whose cut is still there, between clips that render, each no
-     * longer than its clips allow (one saved by an older version may be, #218).
+     * longer than its clips allow beside the one on their other cut (one saved by an older
+     * version may be, #218, #516).
      */
     private fun transitions(project: Project, layerId: String, rendered: Set<String>) =
         project.transitions.filter { it.layerId == layerId }.mapNotNull { transition ->
@@ -196,7 +198,7 @@ object ProjectRender {
                 it.layerId == layerId && it.timeUs == transition.cutTimeUs
             } ?: return@mapNotNull null
             if (cut.from.id !in rendered || cut.to.id !in rendered) return@mapNotNull null
-            val durationUs = transition.durationUs.coerceAtMost(cut.maxTransitionUs)
+            val durationUs = transition.durationUs.coerceAtMost(project.maxTransitionUs(cut))
             RenderTransition(
                 fromClipId = cut.from.id,
                 toClipId = cut.to.id,

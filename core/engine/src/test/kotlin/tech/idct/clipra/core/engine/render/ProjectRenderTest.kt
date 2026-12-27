@@ -199,6 +199,40 @@ class ProjectRenderTest {
     }
 
     @Test
+    fun twoTransitionsAroundAShortClipPlayOneAfterTheOther() {
+        // a (3 s) | b | c (3 s), saved by a version that fitted each to its own cut alone (#516).
+        fun played(b: Long, first: Long, second: Long): List<Pair<Long, Long>> {
+            val saved = project.copy(
+                layers = listOf(
+                    Layer(
+                        "L1",
+                        clips = listOf(
+                            videoClip("a", 0).copy(durationUs = 3_000_000),
+                            videoClip("b", 3_000_000).copy(durationUs = b),
+                            videoClip("c", 3_000_000 + b).copy(durationUs = 3_000_000),
+                        ),
+                    ),
+                ),
+                transitions = listOf(
+                    Transition("t1", "L1", 3_000_000, "dissolve", first),
+                    Transition("t2", "L1", 3_000_000 + b, "dissolve", second),
+                ),
+            )
+            return ProjectRender.timeline(saved, resolver).layers[0].transitions
+                .map { it.startUs to it.startUs + it.durationUs }
+        }
+        assertEquals(
+            listOf(2_800_000L to 3_200_000L, 3_200_000L to 3_600_000L),
+            played(400_000, 600_000, 600_000),
+        )
+        // These two fit together, so they play as saved.
+        assertEquals(
+            listOf(2_900_000L to 3_100_000L, 3_200_000L to 4_800_000L),
+            played(1_000_000, 200_000, 1_600_000),
+        )
+    }
+
+    @Test
     fun aCaptionBecomesOneRenderClipPerSpokenWord() {
         val words = listOf(
             Word("We", 200_000, 400_000),

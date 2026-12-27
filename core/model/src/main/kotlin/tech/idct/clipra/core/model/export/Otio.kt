@@ -14,6 +14,7 @@ import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Layer
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.withTransitionsFitted
 import java.net.URLEncoder
 
 /**
@@ -59,6 +60,9 @@ object Otio {
     }
 
     private class Writer(private val project: Project, private val rate: Double) {
+        // As the render plays them: a project saved by an older version may have longer ones.
+        private val fittedTransitions = project.withTransitionsFitted().transitions
+
         fun time(us: Long): JsonObject = buildJsonObject {
             schema("RationalTime.1")
             put("rate", rate)
@@ -134,7 +138,7 @@ object Otio {
         }
 
         private fun transitionAt(layer: Layer, cutUs: Long): JsonObject? {
-            val transition = project.transitions.firstOrNull {
+            val transition = fittedTransitions.firstOrNull {
                 it.layerId == layer.id && it.cutTimeUs == cutUs
             } ?: return null
             val half = transition.durationUs / 2

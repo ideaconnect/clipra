@@ -45,6 +45,7 @@ import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.Easing
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.Transitions
+import tech.idct.clipra.core.model.maxTransitionUs
 import tech.idct.clipra.feature.effects.R
 import tech.idct.clipra.feature.effects.common.PICKER_COLUMNS
 import tech.idct.clipra.feature.effects.common.PickerCategory
@@ -214,14 +215,15 @@ fun TransitionsScreen(
             .safeDrawingPadding()
             .testTag("screen:Transitions"),
         bottom = {
-            val longest = minOf(Transitions.MAX_DURATION_US, cut.maxTransitionUs)
+            val longest = minOf(Transitions.MAX_DURATION_US, project.maxTransitionUs(cut))
             val shortestSeconds = Transitions.MIN_DURATION_US / 1_000_000f
             val longestSeconds = Transitions.MAX_DURATION_US / 1_000_000f
             LabelledSlider(
                 label = stringResource(R.string.effects_duration),
                 value = durationUs / 1_000_000f,
                 onValueChange = { seconds ->
-                    val tenths = (seconds * 10).roundToLong().coerceIn(1, longest / 100_000)
+                    val tenths = (seconds * 10).roundToLong()
+                        .coerceIn(1, maxOf(1, longest / 100_000))
                     actions.onDuration(tenths * 100_000)
                 },
                 onValueChangeFinished = actions.onDurationDone,
