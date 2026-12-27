@@ -119,9 +119,16 @@ val Clip.maskKeyframed: Keyframed<Mask>?
 /** The clip's mask at [clipTimeUs], its keyframes applied. */
 fun Clip.maskAt(clipTimeUs: Long): Mask? = maskKeyframed?.at(clipTimeUs, Keyframes::mask)
 
-/** Where the clip has keyframes of any property, in clip time, for the markers. */
+/**
+ * Where the clip has keyframes of any property, in clip time, for the markers. A sound shows
+ * none: one detached before #519 still holds its video's.
+ */
 val Clip.keyframeTimes: List<Long>
-    get() = (
-        transform.keyframes.map { it.timeUs } + opacity.keyframes.map { it.timeUs } +
-            maskKeyframes.map { it.timeUs }
-        ).distinct().sorted()
+    get() = if (type == ClipType.Audio) {
+        emptyList()
+    } else {
+        (
+            transform.keyframes.map { it.timeUs } + opacity.keyframes.map { it.timeUs } +
+                maskKeyframes.map { it.timeUs }
+            ).distinct().sorted()
+    }

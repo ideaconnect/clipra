@@ -11,8 +11,12 @@ import tech.idct.clipra.core.model.CaptionSpec
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.FrameRate
+import tech.idct.clipra.core.model.Keyframe
+import tech.idct.clipra.core.model.Keyframed
 import tech.idct.clipra.core.model.Layer
 import tech.idct.clipra.core.model.LinkGroup
+import tech.idct.clipra.core.model.Mask
+import tech.idct.clipra.core.model.MaskShape
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
@@ -24,6 +28,7 @@ import tech.idct.clipra.core.model.TextCuts
 import tech.idct.clipra.core.model.TextSpec
 import tech.idct.clipra.core.model.TokenKind
 import tech.idct.clipra.core.model.Transcript
+import tech.idct.clipra.core.model.Transform
 import tech.idct.clipra.core.model.Word
 import kotlin.math.roundToLong
 
@@ -713,6 +718,33 @@ class ClipCommandsTest {
         assertEquals("L2", edited.layerOf("tram-audio"))
         assertEquals(0f, edited.clip("tram").audio.volume)
         assertEquals(setOf("tram-audio"), edited.linkedPartners("tram"))
+    }
+
+    @Test
+    fun aDetachedSoundTakesNoKeyframes() {
+        // Plain values apart from every keyframe's, so neither a default nor a frame passes.
+        val mask = Mask(shape = MaskShape.Oval)
+        val keyed = project.clip("tram").copy(
+            transform = Keyframed(
+                Transform(x = 0.2f),
+                listOf(Keyframe(0, Transform(x = 0.1f)), Keyframe(1 * sec, Transform(x = 0.6f))),
+            ),
+            opacity = Keyframed(0.8f, listOf(Keyframe(0, 0.3f), Keyframe(1 * sec, 0.5f))),
+            mask = mask,
+            maskKeyframes = listOf(
+                Keyframe(0, mask.copy(x = 0.1f)),
+                Keyframe(1 * sec, mask.copy(x = 0.9f)),
+            ),
+        )
+        val edited = applyAndCheckInverse(
+            ExtractAudio("tram", newId = ids("tram-audio", "g2")),
+            on = project.replaceClip(keyed),
+        )
+        val audio = edited.clip("tram-audio")
+        assertEquals(Keyframed(Transform(x = 0.2f)), audio.transform)
+        assertEquals(Keyframed(0.8f), audio.opacity)
+        assertEquals(emptyList<Keyframe<Mask>>(), audio.maskKeyframes)
+        assertEquals(keyed.copy(audio = keyed.audio.copy(volume = 0f)), edited.clip("tram"))
     }
 
     @Test

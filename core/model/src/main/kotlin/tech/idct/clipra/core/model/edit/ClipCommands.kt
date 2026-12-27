@@ -389,7 +389,8 @@ class FreezeFrame(
 
 /**
  * Detaches a video clip's sound onto its own audio clip, linked to the video, on the first free
- * layer above it (or a new layer on top). The video clip goes silent.
+ * layer above it (or a new layer on top). The video clip goes silent. The sound takes no
+ * keyframes (#519): its transform and opacity keep their plain values.
  */
 class ExtractAudio(private val clipId: String, private val newId: () -> String = ::randomId) :
     EditCommand {
@@ -403,7 +404,10 @@ class ExtractAudio(private val clipId: String, private val newId: () -> String =
             id = newId(),
             type = ClipType.Audio,
             effects = emptyList(),
+            transform = Keyframed(clip.transform.value),
+            opacity = Keyframed(clip.opacity.value),
             mask = null,
+            maskKeyframes = emptyList(),
             color = null,
             stabilize = null,
             cutout = null,

@@ -117,6 +117,16 @@ class KeyframesTest {
     }
 
     @Test
+    fun aSoundHasNoKeyframeTimes() {
+        val video = animated().c().copy(
+            maskKeyframes = listOf(Keyframe(1_000_000, Mask(shape = MaskShape.Oval))),
+        )
+        assertEquals(listOf(0L, 1_000_000L, 3_000_000L), video.keyframeTimes)
+        // A sound detached before #519 still holds its video's keyframes.
+        assertTrue(video.copy(type = ClipType.Audio).keyframeTimes.isEmpty())
+    }
+
+    @Test
     fun aMaskHasItsOwnKeyframes() {
         val oval = Mask(shape = MaskShape.Oval, x = 0.2f)
         var edited = SetMask("c", oval).apply(project)
