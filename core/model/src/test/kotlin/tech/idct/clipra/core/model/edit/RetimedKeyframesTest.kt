@@ -153,6 +153,18 @@ class RetimedKeyframesTest {
     }
 
     @Test
+    fun fromOneReversedSpeedToAnotherTheKeyframesAreNotTurnedAgain() {
+        val reversed = SetSpeed("c", Speed(reverse = true)).apply(animated())
+        val old = reversed.clip()
+        val fast = SetSpeed("c", Speed(rate = 2.0, reverse = true)).apply(reversed).clip()
+
+        fun <T> List<Keyframe<T>>.halved() = map { it.copy(timeUs = it.timeUs / 2) }
+        assertEquals(old.transform.keyframes.halved(), fast.transform.keyframes)
+        assertEquals(old.opacity.keyframes.halved(), fast.opacity.keyframes)
+        assertEquals(old.maskKeyframes.halved(), fast.maskKeyframes)
+    }
+
+    @Test
     fun keyframesStayOnTheirPicturesAtANewSpeed() {
         val project = animated()
         val fast = SetSpeed("c", Speed(rate = 2.0)).apply(project)
