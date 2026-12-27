@@ -19,6 +19,7 @@ import tech.idct.clipra.core.model.Transitions
 import tech.idct.clipra.core.model.cutAfter
 import tech.idct.clipra.core.model.cuts
 import tech.idct.clipra.core.model.keepTransitionsOnTheirCuts
+import tech.idct.clipra.core.model.maxTransitionUs
 import tech.idct.clipra.core.model.transitionOn
 
 class TransitionCommandsTest {
@@ -198,7 +199,7 @@ class TransitionCommandsTest {
         history.apply(AddClip(clip("x", 4 * sec, 300_000), LayerTarget.Existing("L1")))
         val cut = history.project.cutAfter("a")!!
         assertEquals("x", cut.to.id)
-        assertEquals(600_000, cut.maxTransitionUs)
+        assertEquals(600_000, history.project.maxTransitionUs(cut))
         assertNull(history.project.transitionOn(cut))
     }
 
@@ -479,5 +480,171 @@ class TransitionCommandsTest {
         val history = EditHistory(saved)
         history.apply(SetColor("fx", ColorGrade(saturation = -100f)))
         assertEquals(emptyList<Any>(), history.project.transitions)
+    }
+
+    // A clip between two transitions (#516). L1: a (3 s) | b | c (3 s); the lengths below are
+    // of the transition on a | b, then of the one on b | c.
+
+    private fun around(b: Long) = project.copy(
+        layers = listOf(
+            Layer(
+                "L1",
+                clips = listOf(
+                    clip("a", 0, 3 * sec),
+                    clip("b", 3 * sec, b),
+                    clip("c", 3 * sec + b, 3 * sec),
+                ),
+            ),
+        ),
+    )
+
+    private fun saved(b: Long, first: Long, second: Long) = around(b).copy(
+        transitions = listOf(
+            Transition("t1", "L1", 3 * sec, "dissolve", first),
+            Transition("t2", "L1", 3 * sec + b, "dissolve", second),
+        ),
+    )
+
+    private fun dissolve(cutUs: Long, durationUs: Long) =
+        SetTransition("L1", cutUs, "dissolve", durationUs)
+
+    private fun Project.lengths() = listOf("a", "b").map { transitionAfter(it)?.durationUs }
+
+    @Test
+    fun applyToAllSharesAShortClipBetweenItsTwoTransitions() {
+        val history = EditHistory(around(400_000))
+        history.apply(ApplyTransitionToAll("dissolve", 600_000))
+        assertEquals(listOf(400_000L, 400_000L), history.project.lengths())
+    }
+
+    @Test
+    fun aSecondTransitionShortensTheFirstInTheSameUndoStep() {
+        val first = dissolve(3 * sec, 600_000)
+        val second = dissolve(3_400_000, 600_000)
+        for (order in listOf(listOf(first, second), listOf(second, first))) {
+            val history = EditHistory(around(400_000))
+            order.forEach { history.apply(it) }
+            assertEquals(listOf(400_000L, 400_000L), history.project.lengths())
+            history.undo()
+            assertEquals(
+                listOf(order[0].cutTimeUs to 600_000L),
+                history.project.transitions.map { it.cutTimeUs to it.durationUs },
+            )
+        }
+    }
+
+    @Test
+    fun theTransitionCommandsFitWithoutTheHistoryToo() {
+        val all = ApplyTransitionToAll("dissolve", 600_000).apply(around(400_000))
+        assertEquals(listOf(400_000L, 400_000L), all.lengths())
+        val one = dissolve(3 * sec, 600_000).apply(around(400_000))
+        val both = dissolve(3_400_000, 600_000).apply(one)
+        assertEquals(listOf(400_000L, 400_000L), both.lengths())
+    }
+
+    @Test
+    fun aClipMadeShorterSharesItselfBetweenItsTwoTransitions() {
+        // Each leaves b 0.4 s long and both its cuts in place.
+        val edits = listOf(
+            SetSpeed("b", Speed(rate = 2.5)),
+            CutClip("b", 3_400_000, Edge.End),
+        )
+        for (edit in edits) {
+            val history = EditHistory(around(sec))
+            history.apply(ApplyTransitionToAll("dissolve", 600_000))
+            history.apply(edit)
+            assertEquals(3_400_000L, history.project.cutAfter("b")?.timeUs)
+            assertEquals(listOf(400_000L, 400_000L), history.project.lengths())
+            history.undo()
+            assertEquals(listOf(600_000L, 600_000L), history.project.lengths())
+        }
+    }
+
+    @Test
+    fun aClipLongEnoughForBothTransitionsKeepsThem() {
+        val history = EditHistory(around(800_000))
+        history.apply(ApplyTransitionToAll("dissolve", 600_000))
+        assertEquals(listOf(600_000L, 600_000L), history.project.lengths())
+    }
+
+    @Test
+    fun aClipWithOneTransitionGivesItAllOfItself() {
+        val into = EditHistory(around(300_000))
+        into.apply(dissolve(3 * sec, 600_000))
+        assertEquals(listOf(600_000L, null), into.project.lengths())
+        val out = EditHistory(around(300_000))
+        out.apply(dissolve(3_300_000, 600_000))
+        assertEquals(listOf(null, 600_000L), out.project.lengths())
+    }
+
+    @Test
+    fun lengthsThatFitTogetherStayAsTheyAre() {
+        // 0.1 s and 0.8 s of b, which is 1 s long.
+        val history = EditHistory(saved(sec, 200_000, 1_600_000))
+        history.apply(SetLayerHidden("L1", true))
+        assertEquals(listOf(200_000L, 1_600_000L), history.project.lengths())
+    }
+
+    @Test
+    fun theTransitionJustSetGetsItsLengthAndTheOtherWhatIsLeft() {
+        val history = EditHistory(around(sec))
+        history.apply(dissolve(4 * sec, 1_600_000))
+        history.apply(dissolve(3 * sec, 600_000))
+        assertEquals(listOf(600_000L, 1_400_000L), history.project.lengths())
+    }
+
+    @Test
+    fun aTransitionOnAnotherLayerTakesNoneOfAClipsRoom() {
+        // L2 has a transition on a cut at the time where b ends; b's own cut there has none.
+        val start = around(400_000).let {
+            it.copy(
+                layers = it.layers + Layer(
+                    "L2",
+                    clips = listOf(clip("d", 0, 3_400_000), clip("e", 3_400_000, sec)),
+                ),
+                transitions = listOf(Transition("t2", "L2", 3_400_000, "dissolve", 600_000)),
+            )
+        }
+        val history = EditHistory(start)
+        history.apply(dissolve(3 * sec, 2 * sec))
+        assertEquals(800_000L, history.project.transitionAfter("a")?.durationUs)
+    }
+
+    @Test
+    fun theFitDoesNotDependOnTheOrderTheTransitionsAreSavedIn() {
+        // a (3 s) | b (1 s) | c (0.2 s) | d (3 s), with 1.6 s saved on all three cuts.
+        val chain = project.copy(
+            layers = listOf(
+                Layer(
+                    "L1",
+                    clips = listOf(
+                        clip("a", 0, 3 * sec),
+                        clip("b", 3 * sec, sec),
+                        clip("c", 4 * sec, 200_000),
+                        clip("d", 4_200_000, 3 * sec),
+                    ),
+                ),
+            ),
+        )
+        val saved = listOf(3 * sec, 4 * sec, 4_200_000).map {
+            Transition("at$it", "L1", it, "dissolve", 1_600_000)
+        }
+        val (listed, reversed) = listOf(saved, saved.reversed()).map { order ->
+            val history = EditHistory(chain.copy(transitions = order))
+            history.apply(SetLayerHidden("L1", true))
+            history.project.transitions.sortedBy { it.cutTimeUs }.map { it.durationUs }
+        }
+        assertEquals(listed, reversed)
+    }
+
+    @Test
+    fun oddLengthsDoNotOverlapByAMicrosecond() {
+        val history = EditHistory(around(500_001))
+        history.apply(dissolve(3 * sec, 433_333))
+        history.apply(dissolve(3_500_001, 733_333))
+        // As the render places them: from half the length before the cut, for the length.
+        val (first, second) = history.project.transitions.sortedBy { it.cutTimeUs }
+            .map { it.cutTimeUs - it.durationUs / 2 to it.durationUs }
+        assertEquals(second.first, first.first + first.second)
     }
 }
