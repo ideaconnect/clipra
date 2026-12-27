@@ -127,7 +127,7 @@ object ProjectRender {
                     clips = clips,
                     hidden = layer.hidden,
                     muted = layer.muted,
-                    transitions = transitions(project, layer.id, clips.map { it.id }.toSet()),
+                    transitions = transitions(project, layer.id, clips.map { it.clipId }.toSet()),
                 )
             },
         )
@@ -314,6 +314,9 @@ object ProjectRender {
             if (exitStart < clip.durationUs) {
                 addAll(pieces(maxOf(exitStart, enterEnd), clip.durationUs, "out"))
             }
+            // Of no length, so never on screen: what a transition shows once the clip has
+            // ended, the end of its Out or its whole text.
+            addAll(pieces(clip.durationUs, clip.durationUs, "end"))
         }
     }
 
