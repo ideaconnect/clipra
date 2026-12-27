@@ -176,28 +176,23 @@ private class LayerCompositorProgram(
         val active = HashSet<String>()
         for (layer in timeline.layers) {
             if (layer.hidden) continue
-            val transition = layer.transitions.firstOrNull { it.isActiveAt(presentationTimeUs) }
-            val from = transition?.let { t -> layer.clips.firstOrNull { it.id == t.fromClipId } }
-            val to = transition?.let { t -> layer.clips.firstOrNull { it.id == t.toClipId } }
-            var transitionDrawn = false
-            for (clip in layer.clips) {
-                if (transition != null && from != null && to != null &&
-                    (clip.id == from.id || clip.id == to.id)
-                ) {
-                    if (!transitionDrawn) {
-                        active += from.id
-                        active += to.id
-                        drawTransition(transition, from, to, presentationTimeUs)
-                        transitionDrawn = true
+            for (drawn in layer.drawnAt(presentationTimeUs)) {
+                when (drawn) {
+                    is LayerDraw.Joined -> {
+                        active += drawn.from.id
+                        active += drawn.to.id
+                        drawTransition(drawn.transition, drawn.from, drawn.to, presentationTimeUs)
                     }
-                    continue
-                }
-                if (!clip.isActiveAt(presentationTimeUs)) continue
-                active += clip.id
-                if (clip.source == RenderSource.Adjustment) {
-                    drawAdjustment(clip, presentationTimeUs)
-                } else {
-                    drawClip(clip, presentationTimeUs)
+
+                    is LayerDraw.Alone -> {
+                        val clip = drawn.clip
+                        active += clip.id
+                        if (clip.source == RenderSource.Adjustment) {
+                            drawAdjustment(clip, presentationTimeUs)
+                        } else {
+                            drawClip(clip, presentationTimeUs)
+                        }
+                    }
                 }
             }
         }
@@ -292,15 +287,16 @@ private class LayerCompositorProgram(
         val opacity = clip.drawnOpacityAt(timeUs, live, motion)
         if (opacity <= 0f) return null
         // The stack in order (#29); a disabled effect draws nothing.
-        val stack = live?.effects(clip.id) ?: clip.effects
+        val stack = live?.effects(clip.clipId) ?: clip.effects
         val filters = stack.filter { it.enabled }.mapNotNull { effect ->
             FilterRecipes.of(effect.type)?.takeIf { effect.strength > 0f }?.let { it to effect }
         }
-        val mask = live?.mask(clip.id) ?: clip.maskAt(timeUs)
+        val mask = live?.mask(clip.clipId) ?: clip.maskAt(timeUs)
         // The grade (#28) comes first; the Color board shows its own while a slider moves.
-        val liveColor = live?.color(clip.id)
+        val liveColor = live?.color(clip.clipId)
+        val split = live?.split(clip.clipId)
         val grading = (liveColor?.grade ?: clip.color)?.takeIf { !it.isNeutral }?.let {
-            Grading(it, if (liveColor != null) liveColor.lut else clip.lut, live?.split(clip.id))
+            Grading(it, if (liveColor != null) liveColor.lut else clip.lut, split)
         }
         // What follows the picture (the person's masks, the camera's path) follows the frame
         // shown: a video's frames rarely fall on the project's own, as with 30.06 fps phone
@@ -475,20 +471,21 @@ private class LayerCompositorProgram(
      * so a fade in or out eases the look in and out. A mask limits the effects as on any clip.
      */
     private fun drawAdjustment(clip: RenderClip, timeUs: Long) {
-        val keyed = live?.opacity(clip.id) ?: clip.keyedOpacityAt(timeUs)
+        val keyed = live?.opacity(clip.clipId) ?: clip.keyedOpacityAt(timeUs)
         val opacity = clip.opacityAt(timeUs, keyed)
         if (opacity <= 0f) return
-        val stack = live?.effects(clip.id) ?: clip.effects
+        val stack = live?.effects(clip.clipId) ?: clip.effects
         val filters = stack.filter { it.enabled }.mapNotNull { effect ->
             FilterRecipes.of(effect.type)?.takeIf { effect.strength > 0f }?.let { it to effect }
         }
-        val liveColor = live?.color(clip.id)
+        val liveColor = live?.color(clip.clipId)
+        val split = live?.split(clip.clipId)
         val grading = (liveColor?.grade ?: clip.color)?.takeIf { !it.isNeutral }?.let {
-            Grading(it, if (liveColor != null) liveColor.lut else clip.lut, live?.split(clip.id))
+            Grading(it, if (liveColor != null) liveColor.lut else clip.lut, split)
         }
         if (filters.isEmpty() && grading == null) return
         val below = canvas[current]!!
-        val mask = live?.mask(clip.id) ?: clip.maskAt(timeUs)
+        val mask = live?.mask(clip.clipId) ?: clip.maskAt(timeUs)
         val adjusted = filtered(
             ClipFrame(below.texture, identity, below.width, below.height),
             filters,

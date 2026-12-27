@@ -83,10 +83,52 @@ data class RenderLayer(
     val hidden: Boolean = false,
     val muted: Boolean = false,
     val transitions: List<RenderTransition> = emptyList(),
-)
+) {
+    /**
+     * What the layer draws at [timeUs], in order: the clips on screen, or, while a transition
+     * plays, the transition in place of every piece of its two clips. Each side is its clip's
+     * piece for that time: the first before the clip starts, the last once it has ended. No GL:
+     * [LayerCompositor] and [BlurredFill] both go by it.
+     */
+    fun drawnAt(timeUs: Long): List<LayerDraw> {
+        fun side(clipId: String): RenderClip? {
+            val pieces = clips.filter { it.clipId == clipId }
+            return pieces.lastOrNull { it.startUs <= timeUs } ?: pieces.firstOrNull()
+        }
+        val transition = transitions.firstOrNull { it.isActiveAt(timeUs) }
+        val from = transition?.let { side(it.fromClipId) }
+        val to = transition?.let { side(it.toClipId) }
+        val joined = if (transition != null && from != null && to != null) {
+            LayerDraw.Joined(transition, from, to)
+        } else {
+            null
+        }
+        var placed = false
+        return buildList {
+            for (clip in clips) {
+                val id = clip.clipId
+                if (joined != null && (id == joined.from.clipId || id == joined.to.clipId)) {
+                    if (!placed) add(joined)
+                    placed = true
+                } else if (clip.isActiveAt(timeUs)) {
+                    add(LayerDraw.Alone(clip))
+                }
+            }
+        }
+    }
+}
+
+/** One thing a layer draws at a time ([RenderLayer.drawnAt]). */
+sealed interface LayerDraw {
+    data class Alone(val clip: RenderClip) : LayerDraw
+
+    /** [transition] joining its two sides, [from] going out and [to] coming in. */
+    data class Joined(val transition: RenderTransition, val from: RenderClip, val to: RenderClip) :
+        LayerDraw
+}
 
 /**
- * A transition from clip [fromClipId] to [toClipId] over [startUs] to [startUs] +
+ * A transition from the project's clip [fromClipId] to [toClipId] over [startUs] to [startUs] +
  * [durationUs]: the outgoing clip plays on past its end and the incoming one starts early.
  * [region] (fractions of the frame, from the top-left) keeps it to part of the frame; null is
  * the whole frame.
@@ -187,6 +229,11 @@ data class RenderClip(
      * cards (pictures too), captions, adjustment clips and sound don't.
      */
     val fills: Boolean = false,
+    /**
+     * The project's clip this is, or is a piece of: a text or a caption renders as several, each
+     * with an [id] of its own.
+     */
+    val clipId: String = id,
 ) {
     val endUs: Long get() = startUs + durationUs
 

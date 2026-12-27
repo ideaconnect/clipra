@@ -35,26 +35,21 @@ object BlurredFill {
 
         for (layer in timeline.layers) {
             if (layer.hidden) continue
-            val transition = layer.transitions.firstOrNull { it.isActiveAt(timeUs) }
-            val from = transition?.let { t -> layer.clips.firstOrNull { it.id == t.fromClipId } }
-            val to = transition?.let { t -> layer.clips.firstOrNull { it.id == t.toClipId } }
-            var transitionSeen = false
-            for (clip in layer.clips) {
-                if (transition != null && from != null && to != null &&
-                    (clip.id == from.id || clip.id == to.id)
-                ) {
-                    if (!transitionSeen) {
-                        transitionSeen = true
-                        fills += transitionFills(transition, from, to, timeUs, live, ::free)
+            for (drawn in layer.drawnAt(timeUs)) {
+                when (drawn) {
+                    is LayerDraw.Joined ->
+                        fills += transitionFills(drawn, timeUs, live, ::free)
+
+                    is LayerDraw.Alone -> {
+                        val clip = drawn.clip
+                        if (!free(clip)) continue
+                        val opacity = clip.drawnOpacityAt(timeUs, live)
+                        if (opacity <= 0f) continue
+                        val overClip = opacity >= 1f && clip.blend == BlendMode.Normal &&
+                            clip.drawnCutout(live) == null
+                        fills += Fill(clip, 1f, overClip) to opacity
                     }
-                    continue
                 }
-                if (!clip.isActiveAt(timeUs) || !free(clip)) continue
-                val opacity = clip.drawnOpacityAt(timeUs, live)
-                if (opacity <= 0f) continue
-                val overClip = opacity >= 1f && clip.blend == BlendMode.Normal &&
-                    clip.drawnCutout(live) == null
-                fills += Fill(clip, 1f, overClip) to opacity
             }
         }
         // Stable: the cells' fills keep their order.
@@ -67,16 +62,14 @@ object BlurredFill {
      * them alone first.
      */
     private fun transitionFills(
-        transition: RenderTransition,
-        from: RenderClip,
-        to: RenderClip,
+        joined: LayerDraw.Joined,
         timeUs: Long,
         live: LiveEdits?,
         free: (RenderClip) -> Boolean,
     ): List<Pair<Fill, Float>> {
-        val progress = transition.progressAt(timeUs)
+        val progress = joined.transition.progressAt(timeUs)
         // Both sides are chosen before either is added, so they can share a region.
-        val sides = listOf(from, to).map { clip ->
+        val sides = listOf(joined.from, joined.to).map { clip ->
             val opacity = clip.drawnOpacityAt(timeUs, live)
             clip.takeIf { opacity > 0f && free(it) }?.let { it to opacity }
         }
