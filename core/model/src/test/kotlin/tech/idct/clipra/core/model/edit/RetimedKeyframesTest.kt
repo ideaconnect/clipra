@@ -214,9 +214,10 @@ class RetimedKeyframesTest {
                 )
                 for (to in all) {
                     val clip = SetSpeed("c", to).apply(keyed).clip()
+                    val times = clip.keyframeTimes
                     assertTrue(
-                        "$mediaSpan us, $from to $to: ${clip.keyframeTimes} in ${clip.durationUs}",
-                        clip.keyframeTimes.all { it in 0..clip.durationUs },
+                        "$mediaSpan us, $from to $to: $times in ${clip.durationUs}",
+                        times.size == 2 && times.all { it in 0..clip.durationUs },
                     )
                 }
             }
