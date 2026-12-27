@@ -252,6 +252,35 @@ class ExportExtrasTest {
     }
 
     @Test
+    fun overlappingTransitionsAreSavedAsTheRenderPlaysThem() {
+        // 0.6 s on each cut of a 0.4 s clip, saved by a version that fitted each to its own
+        // cut alone (#516).
+        fun shot(id: String, start: Long, length: Long) =
+            Clip(id, ClipType.Video, start, length, MediaRef("tram", 0, length))
+        val saved = project.copy(
+            layers = listOf(
+                Layer(
+                    "base",
+                    clips = listOf(
+                        shot("a", 0, 3 * sec),
+                        shot("b", 3 * sec, 400_000),
+                        shot("c", 3_400_000, 3 * sec),
+                    ),
+                ),
+            ),
+            transitions = listOf(
+                Transition("t1", "base", 3 * sec, "dissolve", durationUs = 600_000),
+                Transition("t2", "base", 3_400_000, "dissolve", durationUs = 600_000),
+            ),
+        )
+        val offsets = otio(saved).getValue("tracks").jsonObject.children[0].children
+            .filter { it.schema == "Transition.1" }
+            .map { it.frames("in_offset") to it.frames("out_offset") }
+        // 0.2 s on each side of both cuts, 6 frames at 30 fps.
+        assertEquals(listOf(6.0 to 6.0, 6.0 to 6.0), offsets)
+    }
+
+    @Test
     fun aSampleOpensInOpenTimelineIo() {
         // Written for a check with the OpenTimelineIO library, outside the build (see the PR).
         File("build/otio").mkdirs()

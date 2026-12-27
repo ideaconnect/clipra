@@ -57,9 +57,6 @@ object Transitions {
 /** A cut on a layer: [from] ends where [to] starts, with no gap. */
 data class Cut(val layerId: String, val from: Clip, val to: Clip) {
     val timeUs: Long get() = from.endUs
-
-    /** The longest transition that fits: half of it in each clip. */
-    val maxTransitionUs: Long get() = minOf(from.durationUs, to.durationUs) * 2
 }
 
 /**
@@ -83,6 +80,38 @@ fun Project.cutAfter(clipId: String): Cut? = cuts().firstOrNull { it.from.id == 
 /** The transition on [cut], if it has one. */
 fun Project.transitionOn(cut: Cut): Transition? =
     transitions.firstOrNull { it.layerId == cut.layerId && it.cutTimeUs == cut.timeUs }
+
+/**
+ * The longest transition that fits on [cut], half of it in each clip. A clip with a transition on
+ * its other cut too gives this one up to half of itself, or what the other leaves when that is
+ * more, so the two never play at once (#516). [cuts] is this project's, for a caller that has it.
+ */
+fun Project.maxTransitionUs(cut: Cut, cuts: List<Cut> = cuts()): Long {
+    fun room(clip: Clip, otherEnd: Cut?): Long {
+        val other = otherEnd?.let { transitionOn(it) } ?: return clip.durationUs
+        // Rounded up: a transition's odd microsecond plays after its cut.
+        return maxOf(clip.durationUs / 2, clip.durationUs - (other.durationUs + 1) / 2)
+    }
+    return 2 * minOf(
+        room(cut.from, cuts.firstOrNull { it.to.id == cut.from.id }),
+        room(cut.to, cuts.firstOrNull { it.from.id == cut.to.id }),
+    )
+}
+
+/**
+ * This project with every transition on a cut held to [maxTransitionUs]. Each is fitted beside
+ * the others' lengths as they come in, not beside one already shortened.
+ */
+internal fun Project.withTransitionsFitted(): Project {
+    val cuts = cuts()
+    return copy(
+        transitions = transitions.map { transition ->
+            val cut = cuts.at(transition.layerId, transition.cutTimeUs) ?: return@map transition
+            val longest = maxTransitionUs(cut, cuts)
+            transition.copy(durationUs = transition.durationUs.coerceAtMost(longest))
+        },
+    )
+}
 
 /**
  * This project, edited from [before], with every transition kept on its cut (#218). A
@@ -122,12 +151,8 @@ internal fun Project.keepTransitionsOnTheirCuts(before: Project): Project {
             }
         }
         cut?.let {
-            val fitted = transition.copy(
-                layerId = it.layerId,
-                cutTimeUs = it.timeUs,
-                durationUs = transition.durationUs.coerceAtMost(it.maxTransitionUs),
-            )
-            fitted to placedByEdit
+            val moved = transition.copy(layerId = it.layerId, cutTimeUs = it.timeUs)
+            moved to placedByEdit
         }
     }
     // One cut takes one transition, the edit's own first.
@@ -138,7 +163,8 @@ internal fun Project.keepTransitionsOnTheirCuts(before: Project): Project {
         }
         .map { it.first }
         .distinctBy { it.layerId to it.cutTimeUs }
-    return if (onCuts == transitions) this else copy(transitions = onCuts)
+    val placed = if (onCuts == transitions) this else copy(transitions = onCuts)
+    return placed.withTransitionsFitted()
 }
 
 private fun List<Cut>.at(layerId: String, timeUs: Long): Cut? =
