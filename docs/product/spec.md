@@ -64,6 +64,7 @@ Screens: `TabletEditor--speed-tab`, `TabletEditor--animate-tab`.
 - Clip animations: In (Fade, Zoom in, Slide up, Spin), Out (None, Fade, Zoom out, Slide down), Loop (Ken Burns, Shake, Pulse).
 - In and Out last 0.6 s, or half a shorter clip, until a Length is picked for them (#332): 0.1, 0.3, 0.6, 1, 1.5, 2, 3 or 5 s, those that fit the clip (half of it when it animates both ways, all of it when it animates one way). A length set on the desktop plays and shows as it is, held to at least 0.1 s and at most that room. Saved as the animation's optional `enterUs` and `exitUs`, as on the desktop; a split keeps each length with its animation.
 - Freeze frame, reverse.
+- A new speed, a ramp or Reverse keeps every keyframe (transform, opacity, mask) on the picture it was set for, as a split and a trim do: at 2× it comes twice as soon, and reversed the animation runs backwards. A followed face stays covered, and Auto-reframe's crop stays on the person. On a ramp the values between two keyframes far apart are only near the old ones.
 
 ## 6. Filters
 

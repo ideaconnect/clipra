@@ -567,8 +567,10 @@ data class SetTranscripts(val transcripts: List<Transcript>, val options: Captio
  * Plays a clip at [speed] (#22): a constant speed or a ramp, forwards or reversed, with its pitch
  * kept. The clip's length follows from its media, and the clips after it on its layer (with
  * their linked partners) move to keep their places after it. Its linked captions keep every
- * word where it is heard (#309). A change that would put two clips of a layer on top of each
- * other is refused (#497).
+ * word where it is heard (#309), and its keyframes (transform, opacity and mask) stay on the
+ * pictures they were set for, those of a detached sound's video too (#514); on a ramp the
+ * values between two keyframes far apart are only near the old ones. A change that would put
+ * two clips of a layer on top of each other is refused (#497).
  */
 data class SetSpeed(val clipId: String, val speed: Speed) : EditCommand {
     override fun apply(project: Project): Project {
@@ -601,7 +603,9 @@ data class SetSpeed(val clipId: String, val speed: Speed) : EditCommand {
             val pieceLayer = project.clipWithLayer(piece.id).first.requireUnlocked()
             pieceLayer.clips.filter { it.startUs >= piece.endUs }.map { it.id }
         }.toSet()
-        val changed = together.map { it.copy(speed = fresh, durationUs = duration) }
+        val changed = together.map {
+            it.copy(speed = fresh, durationUs = duration).withKeyframesRetimed(before = it)
+        }
         // The captions said in the clip (#309) go where their words play now. After a J or L
         // cut they stay with the detached sound, which keeps its speed.
         val partners = (together.flatMap { project.linkedPartners(it.id) }.toSet() - ids)
