@@ -15,6 +15,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.collect.ImmutableList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -138,6 +139,21 @@ class SoundCompositionTest {
         val item = composition.sequences.single().editedMediaItems.first()
         assertEquals(listOf<Short>(400, 400), heard(item, 1, 800))
         assertEquals(listOf<Short>(400, 400), heard(item, 2, 800))
+    }
+
+    /**
+     * The limiter holds what comes out of the stereo mix, so a surround sound normalized up
+     * doesn't clip. Six channels, as mono and stereo come out the same in either order.
+     */
+    @Test
+    fun theLimiterHoldsTheStereoMix() {
+        val louder = clip(AudioSettings(loudnessTarget = -14, measuredLufs = -20f))
+        val composition =
+            CompositionFactory.createSound(context, timeline(RenderLayer(listOf(louder))))!!
+        val item = composition.sequences.single().editedMediaItems.first()
+        val out = heard(item, 6, 8_000)
+        // At the limiter's ceiling, -1.5 dBFS.
+        assertTrue("$out", out.all { it in 27_000..27_572 })
     }
 
     @Test

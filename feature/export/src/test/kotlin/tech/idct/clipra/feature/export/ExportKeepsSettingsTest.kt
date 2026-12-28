@@ -9,6 +9,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.CoroutineScope
@@ -212,7 +213,12 @@ class ExportKeepsSettingsTest {
         val export = export()
         val wav = picture.copy(soundRate = 44_100)
         export.awaitState { it.settings == wav }
+        // The filmstrip is drawn in a coroutine of its own: what runs already never ends (it
+        // follows Pro), so only what loadPreview starts is waited for.
+        val work = export.viewModelScope.coroutineContext[Job]!!
+        val running = work.children.filter { it.isActive }.toSet()
         export.loadPreview(12)
+        await { work.children.none { it.isActive && it !in running } }
         assertFalse("frames are drawn", export.drewFrames())
 
         export.start { started += it }
