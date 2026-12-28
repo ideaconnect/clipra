@@ -141,7 +141,12 @@ class ExportSettingsTest {
         assertEquals(25.0, project.exportSettings?.customMbps)
         assertEquals(25.0, project.exportSettings!!.videoMbps, 0.0)
         val written = json.encode(project)
-        assertEquals(Json.parseToJsonElement(desktopBlock), exportSettingsOf(written))
+        // Unchanged but for the sound file's settings (#523), which that desktop didn't have yet.
+        val sound = Json.parseToJsonElement("""{"soundFormat":"Wav","soundRate":48000}""")
+        assertEquals(
+            Json.parseToJsonElement(desktopBlock).jsonObject + sound.jsonObject,
+            exportSettingsOf(written).toMap(),
+        )
         // A whole number is written as the desktop writes it.
         assertTrue(written, "\"customMbps\":25.0" in written)
     }
