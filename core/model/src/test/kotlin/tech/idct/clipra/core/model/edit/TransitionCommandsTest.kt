@@ -612,7 +612,7 @@ class TransitionCommandsTest {
 
     @Test
     fun theFitDoesNotDependOnTheOrderTheTransitionsAreSavedIn() {
-        // a (3 s) | b (1 s) | c (0.2 s) | d (3 s), with 1.6 s saved on all three cuts.
+        // a (3 s) | b (1 s) | c (0.4 s) | d (3 s), with 1.6 s saved on all three cuts.
         val chain = project.copy(
             layers = listOf(
                 Layer(
@@ -620,13 +620,13 @@ class TransitionCommandsTest {
                     clips = listOf(
                         clip("a", 0, 3 * sec),
                         clip("b", 3 * sec, sec),
-                        clip("c", 4 * sec, 200_000),
-                        clip("d", 4_200_000, 3 * sec),
+                        clip("c", 4 * sec, 400_000),
+                        clip("d", 4_400_000, 3 * sec),
                     ),
                 ),
             ),
         )
-        val saved = listOf(3 * sec, 4 * sec, 4_200_000).map {
+        val saved = listOf(3 * sec, 4 * sec, 4_400_000).map {
             Transition("at$it", "L1", it, "dissolve", 1_600_000)
         }
         val (listed, reversed) = listOf(saved, saved.reversed()).map { order ->
@@ -646,5 +646,51 @@ class TransitionCommandsTest {
         val (first, second) = history.project.transitions.sortedBy { it.cutTimeUs }
             .map { it.cutTimeUs - it.durationUs / 2 to it.durationUs }
         assertEquals(second.first, first.first + first.second)
+    }
+
+    // A transition that its own clips hold shorter than it was asked for (#530). L1: v0 | v1 | ...
+
+    private fun row(vararg lengths: Long) = project.copy(
+        layers = listOf(
+            Layer(
+                "L1",
+                clips = lengths.mapIndexed { i, length ->
+                    clip("v$i", lengths.take(i).sum(), length)
+                },
+            ),
+        ),
+    )
+
+    @Test
+    fun aTransitionTakesNoMoreOfAClipThanItPlays() {
+        // 2 s asked on every cut. Beside a short clip less is played; the next one has the rest.
+        val rows = listOf(
+            // 0.1 s of the second clip is taken, and 0.1 s of the fourth.
+            row(3 * sec, 1_500_000, 200_000, 1_500_000, 3 * sec) to
+                listOf(2 * sec, 200_000L, 200_000L, 2 * sec),
+            // The last clip gives all of its 0.4 s, so 0.6 s of the 1 s are left.
+            row(3 * sec, sec, 400_000) to listOf(1_200_000L, 800_000L),
+        )
+        for ((start, expected) in rows) {
+            val history = EditHistory(start)
+            history.apply(ApplyTransitionToAll("dissolve", 2 * sec))
+            assertEquals(expected, history.project.transitions.map { it.durationUs })
+        }
+    }
+
+    @Test
+    fun aTransitionSetBesideAVeryShortClipLeavesTheNextOneAlone() {
+        // 0.6 s on v0 | v1 plays 0.2 s, so 0.1 s of v1. The 1.8 s on v1 | v2 take 0.9 s of it.
+        val start = row(100_000, sec, 3 * sec)
+        val history = EditHistory(start)
+        history.apply(dissolve(1_100_000, 1_800_000))
+        history.apply(dissolve(100_000, 600_000))
+        val lengths = history.project.transitions.sortedBy { it.cutTimeUs }.map { it.durationUs }
+        assertEquals(listOf(200_000L, 1_800_000L), lengths)
+        // The render and the slider ask a saved project, where v0 | v1 may still have its 0.6 s.
+        val saved = start.copy(
+            transitions = listOf(Transition("t1", "L1", 100_000, "dissolve", 600_000)),
+        )
+        assertEquals(1_800_000L, saved.maxTransitionUs(saved.cuts()[1]))
     }
 }

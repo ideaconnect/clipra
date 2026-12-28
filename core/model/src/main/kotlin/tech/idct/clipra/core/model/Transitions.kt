@@ -89,8 +89,13 @@ fun Project.transitionOn(cut: Cut): Transition? =
 fun Project.maxTransitionUs(cut: Cut, cuts: List<Cut> = cuts()): Long {
     fun room(clip: Clip, otherEnd: Cut?): Long {
         val other = otherEnd?.let { transitionOn(it) } ?: return clip.durationUs
+        // What the other can play at most: it may come in longer than its own clips allow (#530).
+        val otherUs = minOf(
+            other.durationUs,
+            2 * minOf(otherEnd.from.durationUs, otherEnd.to.durationUs),
+        )
         // Rounded up: a transition's odd microsecond plays after its cut.
-        return maxOf(clip.durationUs / 2, clip.durationUs - (other.durationUs + 1) / 2)
+        return maxOf(clip.durationUs / 2, clip.durationUs - (otherUs + 1) / 2)
     }
     return 2 * minOf(
         room(cut.from, cuts.firstOrNull { it.to.id == cut.from.id }),
@@ -100,7 +105,7 @@ fun Project.maxTransitionUs(cut: Cut, cuts: List<Cut> = cuts()): Long {
 
 /**
  * This project with every transition on a cut held to [maxTransitionUs]. Each is fitted beside
- * the others' lengths as they come in, not beside one already shortened.
+ * the others' lengths as they come in, held to their own clips, not beside one already shortened.
  */
 internal fun Project.withTransitionsFitted(): Project {
     val cuts = cuts()
