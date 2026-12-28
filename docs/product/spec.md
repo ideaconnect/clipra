@@ -129,7 +129,7 @@ Screens: `Audio`, `Audio--before`, `TabletAudio`, `TabletAudio--music-selected`.
 - Record voiceover onto the first free layer at the playhead. Detach audio from a video clip to a free layer.
 - "Apply to all clips with speech".
 - The preview and every export are in stereo. A mono sound, such as a voiceover or a cleaned voice, plays on both sides and leaves the others their left and right (#523).
-- Detach audio, unlink the sound and delete the video, and the project is only sound: Export then makes a sound file (section 16).
+- Detach audio (Extract on the phone), turn Linked off and delete the video, and the project is only sound: Export then makes a sound file (section 16).
 
 ## 12. Auto captions
 
