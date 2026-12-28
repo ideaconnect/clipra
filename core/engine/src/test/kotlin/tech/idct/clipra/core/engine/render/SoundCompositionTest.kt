@@ -60,16 +60,21 @@ class SoundCompositionTest {
     )
 
     /** What [item] makes of one frame of [channels] samples, all [value]. */
-    private fun heard(item: EditedMediaItem, channels: Int, value: Short): List<Short> {
+    private fun heard(item: EditedMediaItem, channels: Int, value: Short): List<Short> =
+        heard(item, List(channels) { value })
+
+    /** What [item] makes of one [frame] of samples, one for each channel. */
+    private fun heard(item: EditedMediaItem, frame: List<Short>): List<Short> {
+        val channels = frame.size
         val pipeline = AudioProcessingPipeline(ImmutableList.copyOf(item.effects.audioProcessors))
         val out = pipeline.configure(AudioFormat(48_000, channels, C.ENCODING_PCM_16BIT))
         pipeline.flush(StreamMetadata.DEFAULT)
         assertEquals("$channels channels in", 2, out.channelCount)
-        val frame = ByteBuffer.allocateDirect(channels * 2).order(ByteOrder.nativeOrder())
-        repeat(channels) { frame.putShort(value) }
-        frame.flip()
-        if (!pipeline.isOperational) return List(2) { frame.getShort() }
-        pipeline.queueInput(frame)
+        val input = ByteBuffer.allocateDirect(channels * 2).order(ByteOrder.nativeOrder())
+        frame.forEach(input::putShort)
+        input.flip()
+        if (!pipeline.isOperational) return List(2) { input.getShort() }
+        pipeline.queueInput(input)
         val result = pipeline.output.order(ByteOrder.nativeOrder())
         return List(result.remaining() / 2) { result.getShort() }
     }
@@ -86,7 +91,41 @@ class SoundCompositionTest {
             val item = sequences.single().editedMediaItems.first()
             assertEquals("mono, as loud", listOf<Short>(800, 800), heard(item, 1, 800))
             assertEquals("stereo", listOf<Short>(800, 800), heard(item, 2, 800))
-            for (channels in 3..6) heard(item, channels, 100)
+        }
+    }
+
+    /**
+     * Each channel of a surround sound is heard on its own side, on none of the other's. Media3's
+     * own matrices would play the right front on the left, and have none for 7 and 8 channels.
+     */
+    @Test
+    fun aSurroundSoundKeepsItsSides() {
+        val timeline = timeline(RenderLayer(listOf(clip())))
+        val item = CompositionFactory.createSound(context, timeline)!!
+            .sequences.single().editedMediaItems.first()
+        val left = "left"
+        val right = "right"
+        val both = "both"
+        val layouts = listOf(
+            listOf(left, right, both),
+            listOf(left, right, left, right),
+            listOf(left, right, both, left, right),
+            listOf(left, right, both, both, left, right),
+            listOf(left, right, both, both, left, right, both),
+            listOf(left, right, both, both, left, right, left, right),
+        )
+        for (layout in layouts) {
+            val sides = layout.indices.map { channel ->
+                val frame = List<Short>(layout.size) { if (it == channel) 1_000 else 0 }
+                val (l, r) = heard(item, frame)
+                when {
+                    l > 0 && r == 0.toShort() -> left
+                    r > 0 && l == 0.toShort() -> right
+                    l == r && l > 0 -> both
+                    else -> "$l, $r"
+                }
+            }
+            assertEquals("${layout.size} channels", layout, sides)
         }
     }
 

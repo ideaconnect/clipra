@@ -8,8 +8,6 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.SpeedParameters
-import androidx.media3.common.audio.ChannelMixingAudioProcessor
-import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
@@ -173,7 +171,7 @@ object CompositionFactory {
                 .setRemoveVideo(true)
                 .setDurationUs(fileUs)
                 // In stereo before the gain, whose limiter then holds what is heard.
-                .setEffects(Effects(listOf(toStereo(), gain), emptyList()))
+                .setEffects(Effects(listOf(StereoMix.processor(), gain), emptyList()))
             if (clip.speed.ramp != null || clip.speed.rate != 1.0) {
                 edited.setSpeed(SpeedParameters(ClipSpeed(clip, skipUs), true))
             }
@@ -187,20 +185,6 @@ object CompositionFactory {
         }
         if (position < durationUs) sequence.addGap(durationUs - position)
         return sequence.build()
-    }
-
-    /**
-     * Every clip's sound joins the mix in stereo (#523). Media3 mixes in the format of the first
-     * sound of the lowest layer that plays, so a mono one there, such as a voiceover or a cleaned
-     * voice, made the whole mix mono, music included. It has matrices for 1 to 6 channels.
-     */
-    private fun toStereo() = ChannelMixingAudioProcessor().apply {
-        for (channels in 1..2) {
-            putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(channels, 2))
-        }
-        for (channels in 3..6) {
-            putChannelMixingMatrix(ChannelMixingMatrix.createForConstantPower(channels, 2))
-        }
     }
 
     private fun RenderClip.soundSource(): Pair<String, Long>? {

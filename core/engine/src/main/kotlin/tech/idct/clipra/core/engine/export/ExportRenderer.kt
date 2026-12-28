@@ -12,6 +12,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.muxer.Muxer
 import androidx.media3.transformer.Codec
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
@@ -163,13 +164,15 @@ class ExportRenderer(
             )
         }
         val output = cacheFile(project, "mp4")
-        transform(composition, output, gate, timeline.durationUs, drawnUs::get, onProgress) {
-            setVideoMimeType(settings.codec.mimeType)
-            setAudioMimeType(MimeTypes.AUDIO_AAC)
-            setEncoderFactory(encoderFactory(settings))
+        val target = Target(
+            output,
+            videoMimeType = settings.codec.mimeType,
+            audioMimeType = MimeTypes.AUDIO_AAC,
+            encoders = encoderFactory(settings),
             // The default muxer, with the export's own creation time and none of its clips' tags.
-            setMuxerFactory(InAppMp4Muxer.Factory(ExportMetadata()))
-        }
+            muxers = InAppMp4Muxer.Factory(ExportMetadata()),
+        )
+        transform(composition, target, gate, timeline.durationUs, drawnUs::get, onProgress)
         return Rendered(output, size.width, size.height, leftOut)
     }
 
@@ -190,11 +193,14 @@ class ExportRenderer(
         } ?: throw ExportFailedException(ExportFailure.MissingMedia)
         val output = cacheFile(project, settings.soundFormat.extension)
         val muxer = WavMuxerFactory(gate)
-        transform(composition, output, gate, timeline.durationUs, muxer::writtenUs, onProgress) {
-            setAudioMimeType(MimeTypes.AUDIO_RAW)
-            setEncoderFactory(PcmEncoderFactory(settings.soundRate))
-            setMuxerFactory(muxer)
-        }
+        val target = Target(
+            output,
+            videoMimeType = null,
+            audioMimeType = MimeTypes.AUDIO_RAW,
+            encoders = PcmEncoderFactory(settings.soundRate),
+            muxers = muxer,
+        )
+        transform(composition, target, gate, timeline.durationUs, muxer::writtenUs, onProgress)
         return Rendered(output, width = 0, height = 0, leftOutClips = leftOut)
     }
 
@@ -205,19 +211,28 @@ class ExportRenderer(
             delete()
         }
 
+    /** What Transformer writes: [file], and how. No [videoMimeType] for a sound (#523). */
+    private class Target(
+        val file: File,
+        val videoMimeType: String?,
+        val audioMimeType: String,
+        val encoders: Codec.EncoderFactory,
+        val muxers: Muxer.Factory,
+    )
+
     /**
-     * Runs Transformer, as [configure] sets it up, on [composition] into [output].
-     * [onProgress] gets the share of [durationUs] that [renderedUs] has reached.
+     * Runs Transformer on [composition] into [target]. [onProgress] gets the share of
+     * [durationUs] that [renderedUs] has reached.
      */
     private suspend fun transform(
         composition: Composition,
-        output: File,
+        target: Target,
         gate: PauseGate,
         durationUs: Long,
         renderedUs: () -> Long,
         onProgress: (Float) -> Unit,
-        configure: Transformer.Builder.() -> Unit,
     ) {
+        val output = target.file
         val main = Handler(Looper.getMainLooper())
         var transformer: Transformer? = null
         val poll = object : Runnable {
@@ -230,7 +245,7 @@ class ExportRenderer(
         try {
             suspendCancellableCoroutine { continuation ->
                 main.post {
-                    transformer = buildTransformer(continuation, configure).also {
+                    transformer = buildTransformer(continuation, target).also {
                         it.start(composition, output.path)
                     }
                     main.post(poll)
@@ -348,9 +363,12 @@ class ExportRenderer(
 
     private fun buildTransformer(
         continuation: CancellableContinuation<Unit>,
-        configure: Transformer.Builder.() -> Unit,
+        target: Target,
     ): Transformer = Transformer.Builder(context)
-        .apply(configure)
+        .apply { target.videoMimeType?.let(::setVideoMimeType) }
+        .setAudioMimeType(target.audioMimeType)
+        .setEncoderFactory(target.encoders)
+        .setMuxerFactory(target.muxers)
         // A paused export sends no samples for a while; that is not an error.
         .setMaxDelayBetweenMuxerSamplesMs(C.TIME_UNSET)
         .addListener(object : Transformer.Listener {
