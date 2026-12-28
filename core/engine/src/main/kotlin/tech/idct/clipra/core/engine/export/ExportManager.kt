@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
+import androidx.media3.common.MimeTypes
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +31,7 @@ import tech.idct.clipra.core.engine.media.Stabilizer
 import tech.idct.clipra.core.engine.media.VoiceCleaner
 import tech.idct.clipra.core.engine.render.PauseGate
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.Size
 import tech.idct.clipra.core.model.Srt
 import tech.idct.clipra.core.model.export.CaptionMode
 import tech.idct.clipra.core.model.export.ExportSettings
@@ -58,6 +60,9 @@ sealed interface ExportState {
         val paused: Boolean,
         /** Seconds left at the current pace; null until there is a pace to measure. */
         val secondsLeft: Int?,
+        /** A sound file (#523): it has no size and no frames, and its progress is time. */
+        val soundOnly: Boolean = false,
+        val durationUs: Long = 0,
     ) : ExportState {
         val framesDone: Int get() = (framesTotal * progress).roundToInt()
     }
@@ -79,7 +84,12 @@ sealed interface ExportState {
         val captionsBurnedIn: Boolean = false,
         /** Clips the video was made without, because their media couldn't be read (#212). */
         val leftOutClips: Int = 0,
-    ) : ExportState
+        /** A sound file (#523), of the [settings]' format and rate; its size is 0 × 0. */
+        val soundOnly: Boolean = false,
+    ) : ExportState {
+        val mimeType: String
+            get() = if (soundOnly) settings.soundFormat.mimeType else MimeTypes.VIDEO_MP4
+    }
 
     data class Failed(
         val projectId: String,
@@ -89,6 +99,8 @@ sealed interface ExportState {
          * on the failure screen (#236). Null when the export failed outside Transformer.
          */
         val errorCodeName: String? = null,
+        /** The export was of a sound file (#523). */
+        val soundOnly: Boolean = false,
     ) : ExportState
 }
 
@@ -150,20 +162,30 @@ class ExportManager internal constructor(
         state.first { it !is ExportState.Running }
     }
 
-    fun start(project: Project, settings: ExportSettings) {
+    /**
+     * Exports [project] by [chosen]: a video, or a sound file when nothing of it is seen (#523),
+     * in a format this version can write.
+     */
+    fun start(project: Project, chosen: ExportSettings) {
         if (mutableState.value is ExportState.Running) return
-        val size = settings.outputSize(project)
+        val soundOnly = project.isSoundOnly
+        val settings = if (soundOnly) chosen.withWritableSound() else chosen
+        val sound = settings.soundFormat.takeIf { soundOnly }
+        val size = if (soundOnly) Size(0, 0) else settings.outputSize(project)
+        val frames = (project.durationUs * settings.frameRate.fps / 1_000_000).toInt()
         val running = ExportState.Running(
             projectId = project.id,
             projectName = project.name,
-            fileName = fileName(project.name),
+            fileName = fileName(project.name, sound?.extension ?: "mp4"),
             settings = settings,
             width = size.width,
             height = size.height,
             progress = 0f,
-            framesTotal = (project.durationUs * settings.frameRate.fps / 1_000_000).toInt(),
+            framesTotal = if (soundOnly) 0 else frames,
             paused = false,
             secondsLeft = null,
+            soundOnly = soundOnly,
+            durationUs = project.durationUs,
         )
         mutableState.value = running
         mutableEvents.tryEmit(ExportEvent.Started)
@@ -172,7 +194,8 @@ class ExportManager internal constructor(
         resumedAt = SystemClock.elapsedRealtime()
         clockStarted = false
         // Time left follows the work, not the time: a 4K stretch is slower than photos (#183).
-        timeLeft = TimeLeft(ExportWork(project, size)::share)
+        // Sound is the same work all along.
+        timeLeft = TimeLeft(if (soundOnly) ({ it }) else ExportWork(project, size)::share)
         val previous = job
         job = scope.launch {
             // A cancelled export may still be ending; it deletes the cache file when it does. The
@@ -195,6 +218,7 @@ class ExportManager internal constructor(
                     uri = steps.publish(
                         rendered.file,
                         running.fileName,
+                        sound,
                         inserted = { inserted.add(it) },
                         deleted = { inserted.remove(it) },
                     )
@@ -222,9 +246,10 @@ class ExportManager internal constructor(
                     width = rendered.width,
                     height = rendered.height,
                     extras = saved,
-                    captionsBurnedIn = settings.captions == CaptionMode.BurnIn &&
+                    captionsBurnedIn = !soundOnly && settings.captions == CaptionMode.BurnIn &&
                         Srt.cues(project).isNotEmpty(),
                     leftOutClips = rendered.leftOutClips,
+                    soundOnly = soundOnly,
                 )
                 mutableEvents.tryEmit(ExportEvent.Finished)
             } catch (e: Exception) {
@@ -232,8 +257,8 @@ class ExportManager internal constructor(
                 ensureActive()
                 when (e) {
                     is CancellationException -> throw e
-                    is ExportFailedException -> fail(project.id, e.failure, e)
-                    else -> fail(project.id, ExportFailure.Other, e)
+                    is ExportFailedException -> fail(running, e.failure, e)
+                    else -> fail(running, ExportFailure.Other, e)
                 }
             } finally {
                 if (!isActive) withContext(NonCancellable) { delete(inserted) }
@@ -258,10 +283,11 @@ class ExportManager internal constructor(
      * traced. Media3's messages may name a clip's URI, which stays on the phone like the
      * importer's log lines.
      */
-    private fun fail(projectId: String, failure: ExportFailure, error: Exception) {
+    private fun fail(export: ExportState.Running, failure: ExportFailure, error: Exception) {
         val codeName = ExportErrors.codeName(error)
         Log.w(TAG, ExportErrors.message(failure, codeName), error)
-        mutableState.value = ExportState.Failed(projectId, failure, codeName)
+        mutableState.value =
+            ExportState.Failed(export.projectId, failure, codeName, export.soundOnly)
         mutableEvents.tryEmit(ExportEvent.Failed)
     }
 
@@ -320,7 +346,8 @@ class ExportManager internal constructor(
         private const val TAG = "ExportManager"
 
         /** "lisbon-weekend.mp4": the project name as a file name; MediaStore adds a number if taken. */
-        fun fileName(projectName: String): String = baseName(projectName) + ".mp4"
+        fun fileName(projectName: String, extension: String = "mp4"): String =
+            "${baseName(projectName)}.$extension"
 
         /** "lisbon-weekend": the project name as the start of a file name. */
         fun baseName(projectName: String): String {

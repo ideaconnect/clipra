@@ -159,8 +159,7 @@ data class ExportSettings(
     val soundMbps: Double get() = soundRate * SOUND_FRAME_BYTES * 8 / 1_000_000.0
 
     /** The size of the sound file (#523): sample rate × 4 bytes × duration, in megabytes. */
-    fun estimatedSoundMegabytes(durationUs: Long): Double =
-        soundMbps * durationUs / 1_000_000.0 / 8
+    fun estimatedSoundMegabytes(durationUs: Long): Double = soundMbps * durationUs / 1_000_000.0 / 8
 
     companion object {
         const val AUDIO_MB = 1.3

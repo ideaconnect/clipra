@@ -9,6 +9,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,8 +19,12 @@ import tech.idct.clipra.core.engine.render.PauseGate
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Layer
+import tech.idct.clipra.core.model.MediaAsset
+import tech.idct.clipra.core.model.MediaKind
+import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.export.ExportSettings
+import tech.idct.clipra.core.model.export.SoundFormat
 import java.io.File
 import java.time.Duration
 import kotlin.math.abs
@@ -49,6 +54,22 @@ class ExportManagerTimeLeftTest {
         ),
     )
 
+    /** 50 s of music, with an adjustment over its first half (#523). */
+    private fun sound() = Project(
+        id = "p",
+        name = "Lisbon weekend",
+        media = listOf(MediaAsset("fado", "content://1", MediaKind.Audio, hasAudio = true)),
+        layers = listOf(
+            Layer(
+                id = "L1",
+                clips = listOf(
+                    Clip("a", ClipType.Audio, 0, 50_000_000, MediaRef("fado", 0, 50_000_000)),
+                ),
+            ),
+            Layer("L2", clips = listOf(Clip("adj", ClipType.Adjustment, 0, 25_000_000))),
+        ),
+    )
+
     /** Stands in for Transformer: [script] gets the manager's own progress callback. */
     private class ScriptedSteps : ExportSteps {
         var script: suspend ((Float) -> Unit) -> Unit = { it(0f) }
@@ -66,6 +87,7 @@ class ExportManagerTimeLeftTest {
         override suspend fun publish(
             file: File,
             displayName: String,
+            sound: SoundFormat?,
             inserted: (Uri) -> Unit,
             deleted: (Uri) -> Unit,
         ): Uri = Uri.parse("content://media/external/file/0")
@@ -102,6 +124,27 @@ class ExportManagerTimeLeftTest {
         assertTrue("$label: no estimate yet", actual != null)
         val diff = abs(actual!! - expected)
         assertTrue("$label: expected about $expected, got $actual", diff <= expected * 0.25)
+    }
+
+    /**
+     * A sound is the same work all along (#523), so its time left follows the time: by the work
+     * of a picture, the adjustment's half would count for more and say 19 s here.
+     */
+    @Test
+    fun aSoundsTimeLeftFollowsTheTime() = runTest {
+        val steps = ScriptedSteps()
+        val manager = ExportManager(steps, backgroundScope)
+        val secondsAt = mutableMapOf<Int, Int?>()
+        steps.script = { onProgress ->
+            onProgress(0f)
+            renderLoop(manager, onProgress, secondsAt)
+        }
+
+        manager.start(sound(), ExportSettings())
+        runCurrent()
+
+        assertEquals(25, secondsAt[25])
+        assertEquals(10, secondsAt[40])
     }
 
     /** T1: 30 s of preparation, then the render. */

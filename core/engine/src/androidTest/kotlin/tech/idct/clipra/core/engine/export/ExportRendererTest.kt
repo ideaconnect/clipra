@@ -8,8 +8,14 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,6 +27,7 @@ import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Layer
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.TextSpec
 import tech.idct.clipra.core.model.export.ExportSettings
 import java.io.File
 import kotlin.math.abs
@@ -114,5 +121,32 @@ class ExportRendererTest {
         }
         context.contentResolver.delete(uri, null, null)
         Unit
+    }
+
+    /** What was written of a cancelled video doesn't stay in the cache (#523). */
+    @Test
+    fun aCancelledVideoLeavesNoFile() = runBlocking {
+        val card = Clip("card", ClipType.TextCard, 0, 60_000_000, text = TextSpec("Lisbon"))
+        val project = Project(
+            id = "export-test-cancelled",
+            name = "Export test",
+            layers = listOf(Layer("L1", clips = listOf(card))),
+        )
+        val file = File(context.cacheDir, "exports/${project.id}.mp4").apply { delete() }
+        val renderer = ExportRenderer(
+            context,
+            MediaCache(File(context.cacheDir, "export-test/cache")),
+        )
+        val export = async(Dispatchers.IO) {
+            renderer.render(project, ExportSettings(), PauseGate()) {}
+        }
+        withTimeout(60_000) { while (file.length() == 0L) delay(10) }
+
+        export.cancel()
+        export.join()
+        // Transformer's own cancel runs on the main thread, before this does.
+        withContext(Dispatchers.Main) {}
+
+        assertFalse("${file.length()} bytes are left", file.exists())
     }
 }

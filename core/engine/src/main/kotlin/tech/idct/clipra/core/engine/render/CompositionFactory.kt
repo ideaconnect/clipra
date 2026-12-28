@@ -65,13 +65,26 @@ object CompositionFactory {
         val sequences = buildList {
             add(video.build())
             if (includeAudio) {
-                timeline.layers.mapNotNullTo(this) {
-                    audioSequence(context, it, timeline.durationUs)
-                }
+                addAll(audioSequences(context, timeline))
             }
         }
         return Composition.Builder(sequences).build()
     }
+
+    /**
+     * Only the sound of [timeline], for the export of a project without a picture (#523): the
+     * sequences [create] adds to the canvas. Null when no clip of it plays, as when all their
+     * media is missing: Media3 has nothing to build a file of then.
+     */
+    fun createSound(context: Context, timeline: RenderTimeline): Composition? =
+        audioSequences(context, timeline).takeIf { it.isNotEmpty() }
+            ?.let { Composition.Builder(it).build() }
+
+    private fun audioSequences(
+        context: Context,
+        timeline: RenderTimeline,
+    ): List<EditedMediaItemSequence> =
+        timeline.layers.mapNotNull { audioSequence(context, it, timeline.durationUs) }
 
     /**
      * [canvas] repeated to [durationUs], the last one clipped. Its frames set the preview's

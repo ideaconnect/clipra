@@ -46,6 +46,7 @@ import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.export.ExportSettings
+import tech.idct.clipra.core.model.export.SoundFormat
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
@@ -60,7 +61,7 @@ enum class ExportFailure {
     /** A clip's media couldn't be read. */
     MissingMedia,
 
-    /** No room left to save the video. */
+    /** No room left to save the video or the sound. */
     Storage,
     Other,
 }
@@ -77,6 +78,10 @@ class ExportFailedException(val failure: ExportFailure, cause: Throwable? = null
  * unsteadied clip (#304) or a silent reversed clip, and normalized clips (#37) are measured on
  * the sound they play, so they land on their target. Below Android 12 the media's sound decoded
  * to PCM (#268) is made first too, so the export mixes the samples the preview played.
+ *
+ * A project that is only sound (`Project.isSoundOnly`, #523) renders the same mix without a
+ * picture into a sound file, published in Music/Clipra. Nothing that only the picture needs is
+ * made for it.
  */
 @OptIn(UnstableApi::class)
 class ExportRenderer(
@@ -92,7 +97,7 @@ class ExportRenderer(
 
     /**
      * The rendered file, before it is published. [leftOutClips] are the clips it was made
-     * without, because their media couldn't be read (#212).
+     * without, because their media couldn't be read (#212). A sound file (#523) is 0 × 0.
      */
     data class Rendered(val file: File, val width: Int, val height: Int, val leftOutClips: Int = 0)
 
@@ -107,29 +112,44 @@ class ExportRenderer(
         gate: PauseGate,
         onProgress: (Float) -> Unit,
     ): Rendered {
-        val size = settings.outputSize(project)
+        val soundOnly = project.isSoundOnly
         // The preparation's one stop check (#323): a pause holds each step where a cancel stops
         // it, and a cancel ends that hold also when nobody opens the gate.
         val export = currentCoroutineContext()
         val stopped = gate.stopCheck { !export.isActive }
         voices?.let { prepareVoices(it, project, stopped) }
-        cutouts?.let { prepareCutouts(it, project, stopped) }
-        // The analysis is CPU work, as in its worker.
-        stabilizer?.let { withContext(Dispatchers.Default) { it.prepareAll(project, stopped) } }
+        if (!soundOnly) {
+            cutouts?.let { prepareCutouts(it, project, stopped) }
+            // The analysis is CPU work, as in its worker.
+            stabilizer?.let { withContext(Dispatchers.Default) { it.prepareAll(project, stopped) } }
+        }
         // After the voices: a reversed clip plays its cleaned voice back to front.
         withContext(Dispatchers.IO) { reversedSounds.requestAll(project, stopped) }
         // Below Android 12 the clips play their media's sound decoded to PCM, as in the preview.
         withContext(Dispatchers.IO) { decodedSounds.prepareAll(project, stopped) }
         // After the voices too: a normalized clip is measured on the sound it plays.
-        val timeline = timeline(
-            withContext(Dispatchers.IO) { measured(project, stopped) },
-            settings,
-        )
+        val measured = withContext(Dispatchers.IO) { measured(project, stopped) }
         // The clips the timeline was built without, for the Saved screen (#212). The user may
         // have chosen to export without them, or their files went after the check.
         val leftOut = withContext(Dispatchers.IO) {
             MissingOriginals.leftOut(context, cache, settings.drawn(project)).size
         }
+        return if (soundOnly) {
+            renderSound(measured, settings, gate, leftOut, onProgress)
+        } else {
+            renderVideo(measured, settings, gate, leftOut, onProgress)
+        }
+    }
+
+    private suspend fun renderVideo(
+        project: Project,
+        settings: ExportSettings,
+        gate: PauseGate,
+        leftOut: Int,
+        onProgress: (Float) -> Unit,
+    ): Rendered {
+        val size = settings.outputSize(project)
+        val timeline = timeline(project, settings)
         // How far the video is, from the frames drawn (#183). Transformer's own progress is the
         // average of every sequence's, and the sound's are done long before the picture, so it
         // stood at half after seconds and crawled from there.
@@ -142,40 +162,97 @@ class ExportRenderer(
                 listener = { timeUs, _ -> drawnUs.set(timeUs) },
             )
         }
-        val output = File(context.cacheDir, "exports/${project.id}.mp4").apply {
+        val output = cacheFile(project, "mp4")
+        transform(composition, output, gate, timeline.durationUs, drawnUs::get, onProgress) {
+            setVideoMimeType(settings.codec.mimeType)
+            setAudioMimeType(MimeTypes.AUDIO_AAC)
+            setEncoderFactory(encoderFactory(settings))
+            // The default muxer, with the export's own creation time and none of its clips' tags.
+            setMuxerFactory(InAppMp4Muxer.Factory(ExportMetadata()))
+        }
+        return Rendered(output, size.width, size.height, leftOut)
+    }
+
+    /**
+     * The mix alone, in a sound file (#523). Media3 fails on a composition without a sequence, so
+     * an export of which every sound is missing ends here.
+     */
+    private suspend fun renderSound(
+        project: Project,
+        settings: ExportSettings,
+        gate: PauseGate,
+        leftOut: Int,
+        onProgress: (Float) -> Unit,
+    ): Rendered {
+        val timeline = soundTimeline(project, settings)
+        val composition = withContext(Dispatchers.IO) {
+            CompositionFactory.createSound(context, timeline)
+        } ?: throw ExportFailedException(ExportFailure.MissingMedia)
+        val output = cacheFile(project, settings.soundFormat.extension)
+        val muxer = WavMuxerFactory(gate)
+        transform(composition, output, gate, timeline.durationUs, muxer::writtenUs, onProgress) {
+            setAudioMimeType(MimeTypes.AUDIO_RAW)
+            setEncoderFactory(PcmEncoderFactory(settings.soundRate))
+            setMuxerFactory(muxer)
+        }
+        return Rendered(output, width = 0, height = 0, leftOutClips = leftOut)
+    }
+
+    /** The file [project] renders to, not there yet. */
+    private fun cacheFile(project: Project, extension: String): File =
+        File(context.cacheDir, "exports/${project.id}.$extension").apply {
             parentFile?.mkdirs()
             delete()
         }
+
+    /**
+     * Runs Transformer, as [configure] sets it up, on [composition] into [output].
+     * [onProgress] gets the share of [durationUs] that [renderedUs] has reached.
+     */
+    private suspend fun transform(
+        composition: Composition,
+        output: File,
+        gate: PauseGate,
+        durationUs: Long,
+        renderedUs: () -> Long,
+        onProgress: (Float) -> Unit,
+        configure: Transformer.Builder.() -> Unit,
+    ) {
         val main = Handler(Looper.getMainLooper())
         var transformer: Transformer? = null
         val poll = object : Runnable {
             override fun run() {
                 if (transformer == null) return
-                onProgress((drawnUs.get().toFloat() / timeline.durationUs).coerceIn(0f, 1f))
+                onProgress((renderedUs().toFloat() / durationUs).coerceIn(0f, 1f))
                 main.postDelayed(this, PROGRESS_INTERVAL_MS)
             }
         }
         try {
             suspendCancellableCoroutine { continuation ->
                 main.post {
-                    transformer = buildTransformer(settings, continuation).also {
+                    transformer = buildTransformer(continuation, configure).also {
                         it.start(composition, output.path)
                     }
                     main.post(poll)
                 }
                 continuation.invokeOnCancellation {
-                    main.post { transformer?.cancel() }
+                    // Transformer's cancel waits for its threads, and one of them may be held at
+                    // the gate. After it nothing writes to the file any more.
+                    main.post {
+                        transformer?.cancel()
+                        output.delete()
+                    }
                     gate.open()
                 }
             }
         } finally {
             main.removeCallbacks(poll)
         }
-        return Rendered(output, size.width, size.height, leftOut)
     }
 
     /**
-     * Copies [file] into the gallery (Movies/Clipra) as [displayName]; returns its content URI.
+     * Copies [file] into the gallery (Movies/Clipra), or a [sound] file into Music/Clipra (#523),
+     * as [displayName]; returns its content URI.
      * The file stays, for the extras made from it (#59); the caller deletes it. It is dated now
      * (#219). MediaProvider reads the date from the MP4 again when it scans the file (on API 29
      * and 37 as soon as it is no longer pending), so the file carries the same date
@@ -189,16 +266,27 @@ class ExportRenderer(
     suspend fun publish(
         file: File,
         displayName: String,
+        sound: SoundFormat? = null,
         inserted: (Uri) -> Unit = {},
         deleted: (Uri) -> Unit,
     ): Uri {
+        val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
         val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
-            put(MediaStore.Video.Media.MIME_TYPE, MimeTypes.VIDEO_MP4)
-            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Clipra")
-            put(MediaStore.Video.Media.DATE_TAKEN, System.currentTimeMillis())
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            if (sound == null) {
+                put(MediaStore.Video.Media.MIME_TYPE, MimeTypes.VIDEO_MP4)
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Clipra")
+                put(MediaStore.Video.Media.DATE_TAKEN, System.currentTimeMillis())
+            } else {
+                put(MediaStore.Audio.Media.MIME_TYPE, sound.mimeType)
+                put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/Clipra")
+            }
         }
-        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val collection = if (sound == null) {
+            MediaStore.Video.Media.getContentUri(volume)
+        } else {
+            MediaStore.Audio.Media.getContentUri(volume)
+        }
         return try {
             files.save(collection, values, inserted, deleted) { out ->
                 file.inputStream().use { MediaStoreFiles.copy(it, out) }
@@ -241,17 +329,30 @@ class ExportRenderer(
         )
     }
 
+    /**
+     * The sound of [project] at the project's length (#523). Hidden layers may still hold photos
+     * and texts; no picture is read or drawn for them.
+     */
+    private fun soundTimeline(project: Project, settings: ExportSettings): RenderTimeline {
+        val sounds = project.copy(
+            layers = project.layers.map { layer ->
+                layer.copy(
+                    clips = layer.clips.filter {
+                        it.type == ClipType.Audio || it.type == ClipType.Video
+                    },
+                )
+            },
+        )
+        return timeline(sounds, settings).copy(durationUs = project.durationUs)
+    }
+
     private fun buildTransformer(
-        settings: ExportSettings,
         continuation: CancellableContinuation<Unit>,
+        configure: Transformer.Builder.() -> Unit,
     ): Transformer = Transformer.Builder(context)
-        .setVideoMimeType(settings.codec.mimeType)
-        .setAudioMimeType(MimeTypes.AUDIO_AAC)
-        .setEncoderFactory(encoderFactory(settings))
+        .apply(configure)
         // A paused export sends no samples for a while; that is not an error.
         .setMaxDelayBetweenMuxerSamplesMs(C.TIME_UNSET)
-        // The default muxer, with the export's own creation time and none of its clips' tags.
-        .setMuxerFactory(InAppMp4Muxer.Factory(ExportMetadata()))
         .addListener(object : Transformer.Listener {
             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                 if (continuation.isActive) continuation.resume(Unit)
