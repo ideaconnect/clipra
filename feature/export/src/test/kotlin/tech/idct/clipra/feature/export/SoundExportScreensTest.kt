@@ -24,6 +24,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -381,9 +382,12 @@ class SoundExportScreensTest {
         showSaved(onShare = { shareSaved(app, done) }, onOpen = { openSaved(app, done) })
 
         compose.onNodeWithTag("share").performClick()
+        val chooser = shadowOf(app).nextStartedActivity
+        // The sheet reads the file's name through its own grant.
+        assertEquals(Uri.parse(done.uri), chooser.clipData!!.getItemAt(0).uri)
+        assertTrue(chooser.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
         @Suppress("DEPRECATION")
-        val send = shadowOf(app).nextStartedActivity
-            .getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
         assertEquals("audio/x-wav", send.type)
         @Suppress("DEPRECATION")
         assertEquals(Uri.parse(done.uri), send.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))

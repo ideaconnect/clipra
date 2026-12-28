@@ -1,6 +1,7 @@
 package tech.idct.clipra.feature.export
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -367,10 +368,13 @@ internal fun formatSize(bytes: Long, locale: Locale = Locale.getDefault()): Stri
 
 /** Opens the system share sheet with the video or the sound (#523). */
 fun shareSaved(context: Context, saved: ExportState.Done) {
+    val uri = Uri.parse(saved.uri)
     val send = Intent(Intent.ACTION_SEND)
         .setType(saved.mimeType)
-        .putExtra(Intent.EXTRA_STREAM, Uri.parse(saved.uri))
+        .putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    // Lets the sheet itself read it too: without, it names a sound by its number in MediaStore.
+    send.clipData = ClipData.newRawUri(null, uri)
     context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
