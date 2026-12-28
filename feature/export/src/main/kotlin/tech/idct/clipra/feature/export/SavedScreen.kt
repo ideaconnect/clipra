@@ -67,7 +67,8 @@ import java.util.Locale
 
 /**
  * Saved to Gallery (ExportDone board): the video with play, its details, Share, Open Gallery,
- * the Clipra Pro card for free users and Back to editing.
+ * the Clipra Pro card for free users and Back to editing. A sound file (#523) is played there the
+ * same way, without a picture.
  */
 @Composable
 fun SavedScreen(
@@ -79,7 +80,10 @@ fun SavedScreen(
     onPro: () -> Unit,
     onBackToEditing: () -> Unit,
     modifier: Modifier = Modifier,
-    preview: @Composable () -> Unit = { VideoPreview(Uri.parse(saved.uri)) },
+    preview: @Composable () -> Unit = {
+        val uri = Uri.parse(saved.uri)
+        if (saved.soundOnly) SoundPreview(uri) else VideoPreview(uri)
+    },
 ) {
     val colors = ClipraTheme.colors
     val type = ClipraTheme.typography
@@ -91,7 +95,13 @@ fun SavedScreen(
             .testTag("screen:ExportDone"),
     ) {
         ScreenHeader(
-            title = stringResource(R.string.export_title_export_done),
+            title = stringResource(
+                if (saved.soundOnly) {
+                    R.string.export_title_export_done_sound
+                } else {
+                    R.string.export_title_export_done
+                },
+            ),
             navigation = HeaderNavigation.Close,
             onNavigate = onBackToEditing,
         )
@@ -105,7 +115,8 @@ fun SavedScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                val ratio = saved.width.toFloat() / saved.height
+                // A sound has no size (0 × 0), and gets a square.
+                val ratio = if (saved.soundOnly) 1f else saved.width.toFloat() / saved.height
                 val height = if (ratio < 1) 266f else 150f / ratio
                 Box(
                     modifier = Modifier
@@ -137,24 +148,32 @@ fun SavedScreen(
                     val mono = type.meta.copy(fontSize = type.chip.fontSize)
                     val length = formatDuration(saved.durationUs)
                     val size = formatSize(saved.sizeBytes)
-                    val frame = "${saved.width}×${saved.height}"
                     Text(
                         text = "$length · $size",
                         style = mono,
                         color = colors.textSecondary,
                     )
-                    Text(
-                        text = "$frame · ${saved.settings.frameRate.fps} fps",
-                        style = mono,
-                        color = colors.textSecondary,
-                    )
-                    val burned = stringResource(R.string.export_saved_captions_burned)
-                    Text(
-                        text = saved.settings.codecLabel() +
-                            if (saved.captionsBurnedIn) " · $burned" else "",
-                        style = mono,
-                        color = colors.textSecondary,
-                    )
+                    if (saved.soundOnly) {
+                        Text(
+                            text = soundLine(saved.settings),
+                            style = mono,
+                            color = colors.textSecondary,
+                        )
+                    } else {
+                        val frame = "${saved.width}×${saved.height}"
+                        Text(
+                            text = "$frame · ${saved.settings.frameRate.fps} fps",
+                            style = mono,
+                            color = colors.textSecondary,
+                        )
+                        val burned = stringResource(R.string.export_saved_captions_burned)
+                        Text(
+                            text = saved.settings.codecLabel() +
+                                if (saved.captionsBurnedIn) " · $burned" else "",
+                            style = mono,
+                            color = colors.textSecondary,
+                        )
+                    }
                 }
             }
             if (saved.leftOutClips > 0) {
@@ -181,9 +200,15 @@ fun SavedScreen(
                         .testTag("share"),
                 )
                 SecondaryButton(
-                    text = stringResource(R.string.export_open_gallery),
+                    text = stringResource(
+                        if (saved.soundOnly) {
+                            R.string.export_open_gallery_sound
+                        } else {
+                            R.string.export_open_gallery
+                        },
+                    ),
                     onClick = onOpenGallery,
-                    leadingIcon = ClipraIcons.Image,
+                    leadingIcon = if (saved.soundOnly) ClipraIcons.Music else ClipraIcons.Image,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 56.dp),
@@ -340,23 +365,23 @@ private suspend fun firstFrame(context: Context, uri: Uri): Bitmap? = withContex
 internal fun formatSize(bytes: Long, locale: Locale = Locale.getDefault()): String =
     String.format(locale, "%.1f MB", bytes / 1_000_000.0)
 
-/** Opens the system share sheet with the video. */
-fun shareVideo(context: Context, uri: Uri) {
+/** Opens the system share sheet with the video or the sound (#523). */
+fun shareSaved(context: Context, saved: ExportState.Done) {
     val send = Intent(Intent.ACTION_SEND)
-        .setType("video/mp4")
-        .putExtra(Intent.EXTRA_STREAM, uri)
+        .setType(saved.mimeType)
+        .putExtra(Intent.EXTRA_STREAM, Uri.parse(saved.uri))
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
-/** Opens the video in the gallery or the default video player. */
-fun openInGallery(context: Context, uri: Uri) {
+/** Opens the video in the gallery or the default video player, a sound (#523) in a music player. */
+fun openSaved(context: Context, saved: ExportState.Done) {
     val view = Intent(Intent.ACTION_VIEW)
-        .setDataAndType(uri, "video/mp4")
+        .setDataAndType(Uri.parse(saved.uri), saved.mimeType)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
         context.startActivity(view)
     } catch (_: ActivityNotFoundException) {
-        // No app can show videos; nothing to open.
+        // No app can show videos, or play sounds; nothing to open.
     }
 }

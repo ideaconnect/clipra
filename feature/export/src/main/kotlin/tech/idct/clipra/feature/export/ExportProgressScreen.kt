@@ -175,7 +175,8 @@ class ExportProgressViewModel @Inject constructor(
 /**
  * Exporting (ExportProgress board): percent, frame count and time left, the progress bar, the
  * files being saved, Pause or Resume, Keep editing and Cancel export. [finished] is the
- * ExportProgress--finished state, whose See your video plays Ad 2 first.
+ * ExportProgress--finished state, whose See your video plays Ad 2 first. A sound file (#523)
+ * counts its time instead of frames.
  */
 @Composable
 fun ExportProgressScreen(
@@ -219,7 +220,7 @@ fun ExportProgressScreen(
         ) {
             when {
                 state is ExportState.Running -> Running(state)
-                state is ExportState.Failed -> Failure(state.failure)
+                state is ExportState.Failed -> Failure(state)
                 done != null -> Finished(done)
             }
         }
@@ -229,7 +230,13 @@ fun ExportProgressScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 PrimaryButton(
-                    text = stringResource(R.string.export_see_video),
+                    text = stringResource(
+                        if (done.soundOnly) {
+                            R.string.export_see_video_sound
+                        } else {
+                            R.string.export_see_video
+                        },
+                    ),
                     onClick = onSeeVideo,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -299,7 +306,15 @@ private fun Running(state: ExportState.Running) {
             modifier = Modifier.testTag("percent"),
         )
         Text(
-            text = stringResource(R.string.export_frames, state.framesDone, state.framesTotal),
+            text = if (state.soundOnly) {
+                stringResource(
+                    R.string.export_frames_sound,
+                    formatDuration((state.progress * state.durationUs).toLong()),
+                    formatDuration(state.durationUs),
+                )
+            } else {
+                stringResource(R.string.export_frames, state.framesDone, state.framesTotal)
+            },
             style = type.meta.copy(fontSize = type.body.fontSize),
             color = colors.textSecondary,
         )
@@ -316,19 +331,15 @@ private fun Running(state: ExportState.Running) {
     }
     ProgressBar(state.progress, if (state.paused) colors.textTertiary else colors.accent)
     Text(
-        text = stringResource(
-            R.string.export_settings_line,
-            state.settings.codecLabel(),
-            state.width,
-            state.height,
-            state.settings.frameRate.fps,
-        ),
+        text = settingsLine(state.settings, state.width, state.height, state.soundOnly),
         style = type.meta.copy(fontSize = type.chip.fontSize),
         color = colors.textSecondary,
     )
     OnDeviceCard(
         title = stringResource(R.string.export_leave_title),
-        subtitle = stringResource(R.string.export_leave_body),
+        subtitle = stringResource(
+            if (state.soundOnly) R.string.export_leave_body_sound else R.string.export_leave_body,
+        ),
         icon = ClipraIcons.Notification,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -363,31 +374,38 @@ private fun Finished(state: ExportState.Done) {
             modifier = Modifier.testTag("percent"),
         )
         Text(
-            text = stringResource(R.string.export_frames, frames, frames),
+            text = if (state.soundOnly) {
+                val length = formatDuration(state.durationUs)
+                stringResource(R.string.export_frames_sound, length, length)
+            } else {
+                stringResource(R.string.export_frames, frames, frames)
+            },
             style = type.meta.copy(fontSize = type.body.fontSize),
             color = colors.textSecondary,
         )
         Text(
-            text = stringResource(R.string.export_saved_to_gallery),
+            text = stringResource(
+                if (state.soundOnly) {
+                    R.string.export_saved_to_gallery_sound
+                } else {
+                    R.string.export_saved_to_gallery
+                },
+            ),
             style = type.meta.copy(fontSize = type.body.fontSize),
             color = colors.textSecondary,
         )
     }
     ProgressBar(1f, colors.onDeviceText)
     Text(
-        text = stringResource(
-            R.string.export_settings_line,
-            state.settings.codecLabel(),
-            state.width,
-            state.height,
-            state.settings.frameRate.fps,
-        ),
+        text = settingsLine(state.settings, state.width, state.height, state.soundOnly),
         style = type.meta.copy(fontSize = type.chip.fontSize),
         color = colors.textSecondary,
     )
     OnDeviceCard(
         title = stringResource(R.string.export_leave_title),
-        subtitle = stringResource(R.string.export_leave_body),
+        subtitle = stringResource(
+            if (state.soundOnly) R.string.export_leave_body_sound else R.string.export_leave_body,
+        ),
         icon = ClipraIcons.Notification,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -433,8 +451,27 @@ private fun ProgressBar(progress: Float, color: androidx.compose.ui.graphics.Col
     }
 }
 
+/** What the file is made as: "H.264 · 1080×1920 · 30 fps · from originals". */
 @Composable
-private fun Failure(failure: ExportFailure) {
+private fun settingsLine(
+    settings: ExportSettings,
+    width: Int,
+    height: Int,
+    soundOnly: Boolean,
+): String = if (soundOnly) {
+    stringResource(R.string.export_settings_line_sound, soundLine(settings))
+} else {
+    stringResource(
+        R.string.export_settings_line,
+        settings.codecLabel(),
+        width,
+        height,
+        settings.frameRate.fps,
+    )
+}
+
+@Composable
+private fun Failure(failed: ExportState.Failed) {
     val colors = ClipraTheme.colors
     val type = ClipraTheme.typography
     Spacer(Modifier.size(8.dp))
@@ -445,12 +482,7 @@ private fun Failure(failure: ExportFailure) {
     )
     Text(
         text = stringResource(
-            when (failure) {
-                ExportFailure.Unsupported -> R.string.export_failed_unsupported
-                ExportFailure.MissingMedia -> R.string.export_failed_media
-                ExportFailure.Storage -> R.string.export_failed_storage
-                ExportFailure.Other -> R.string.export_failed_other
-            },
+            if (failed.soundOnly) failed.failure.soundRes() else failed.failure.videoRes(),
         ),
         style = type.body,
         color = colors.textSecondary,
@@ -458,6 +490,20 @@ private fun Failure(failure: ExportFailure) {
             .clip(RoundedCornerShape(12.dp))
             .testTag("failure"),
     )
+}
+
+private fun ExportFailure.videoRes(): Int = when (this) {
+    ExportFailure.Unsupported -> R.string.export_failed_unsupported
+    ExportFailure.MissingMedia -> R.string.export_failed_media
+    ExportFailure.Storage -> R.string.export_failed_storage
+    ExportFailure.Other -> R.string.export_failed_other
+}
+
+/** A sound (#523) has no codec or resolution to change, so Unsupported advises none. */
+private fun ExportFailure.soundRes(): Int = when (this) {
+    ExportFailure.MissingMedia -> R.string.export_failed_media_sound
+    ExportFailure.Storage -> R.string.export_failed_storage_sound
+    ExportFailure.Unsupported, ExportFailure.Other -> R.string.export_failed_other
 }
 
 internal fun ExportSettings.codecLabel(): String = when (codec) {

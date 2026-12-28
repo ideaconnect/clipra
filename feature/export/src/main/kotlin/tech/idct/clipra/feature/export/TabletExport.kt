@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -31,7 +32,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -56,7 +56,8 @@ class ExportPreview(
 /**
  * Export on a tablet (#70, TabletExport board): the cover frame large with its size and frame
  * rate, the filmstrip with where the cover is, and Also save on the left; the options, the
- * estimate and Export to Gallery on the right.
+ * estimate and Export to Gallery on the right. A project that is only sound (#523) has an icon in
+ * place of the frames.
  */
 @Composable
 internal fun TabletExport(
@@ -72,7 +73,6 @@ internal fun TabletExport(
 ) {
     val colors = ClipraTheme.colors
     val type = ClipraTheme.typography
-    val size = settings.outputSize(project)
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -91,16 +91,7 @@ internal fun TabletExport(
                     modifier = Modifier.padding(end = 8.dp),
                 )
                 Text(
-                    text = stringResource(
-                        R.string.export_project_line,
-                        formatDuration(project.durationUs),
-                        project.format.ratio.label,
-                        pluralStringResource(
-                            R.plurals.export_layers,
-                            project.layers.size,
-                            project.layers.size,
-                        ),
-                    ),
+                    text = projectLine(project),
                     style = type.meta,
                     color = colors.textSecondary,
                     modifier = Modifier.padding(end = 16.dp),
@@ -116,39 +107,12 @@ internal fun TabletExport(
                     .padding(horizontal = 40.dp, vertical = 30.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                val ratio = size.width.toFloat() / size.height
-                // As wide as the pane, and a tall project no taller than the board's frame.
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Box(
-                        modifier = Modifier
-                            .heightIn(max = MAX_COVER_HEIGHT.dp)
-                            .aspectRatio(ratio)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(colors.surface)
-                            .testTag("export-cover"),
-                    ) {
-                        preview.cover?.let {
-                            Image(
-                                bitmap = it.asImageBitmap(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                        Text(
-                            text = "${size.width} × ${size.height} · ${settings.frameRate.fps} fps",
-                            style = type.meta,
-                            color = colors.textPrimary,
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(14.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(colors.background.copy(alpha = LABEL))
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
+                if (project.isSoundOnly) {
+                    SoundPane(settings)
+                } else {
+                    CoverPane(project, settings, preview)
+                    Filmstrip(project.durationUs, preview)
                 }
-                Filmstrip(project.durationUs, preview)
                 AlsoSave(project, settings, onChange)
             }
             Column(
@@ -179,6 +143,66 @@ internal fun TabletExport(
             }
         }
     }
+}
+
+/** The cover frame with the video's size and frame rate. */
+@Composable
+private fun CoverPane(project: Project, settings: ExportSettings, preview: ExportPreview) {
+    val size = settings.outputSize(project)
+    val ratio = size.width.toFloat() / size.height
+    // As wide as the pane, and a tall project no taller than the board's frame.
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .heightIn(max = MAX_COVER_HEIGHT.dp)
+                .aspectRatio(ratio)
+                .clip(RoundedCornerShape(8.dp))
+                .background(ClipraTheme.colors.surface)
+                .testTag("export-cover"),
+        ) {
+            preview.cover?.let {
+                Image(
+                    bitmap = it.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            PaneLabel("${size.width} × ${size.height} · ${settings.frameRate.fps} fps")
+        }
+    }
+}
+
+/** An icon in the frames' place, with what the sound file will be (#523). */
+@Composable
+private fun SoundPane(settings: ExportSettings) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(SOUND_PANE_HEIGHT.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(ClipraTheme.colors.surface),
+    ) {
+        SoundPicture(iconSize = SOUND_ICON.dp, modifier = Modifier.fillMaxSize())
+        PaneLabel(soundLine(settings))
+    }
+}
+
+/** What the export makes, in the pane's lower left corner. */
+@Composable
+private fun BoxScope.PaneLabel(text: String) {
+    val colors = ClipraTheme.colors
+    Text(
+        text = text,
+        style = ClipraTheme.typography.meta,
+        color = colors.textPrimary,
+        modifier = Modifier
+            .align(Alignment.BottomStart)
+            .padding(14.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(colors.background.copy(alpha = LABEL))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    )
 }
 
 /** Frames along the project, where the cover is, and its time; a tap moves the cover. */
@@ -248,4 +272,8 @@ private const val STRIP_HEIGHT = 50
 
 /** The board's 16:9 cover is 920 × 518 dp; nothing gets taller. */
 private const val MAX_COVER_HEIGHT = 518
+
+/** Lower than a cover: there is nothing in it to look at. */
+private const val SOUND_PANE_HEIGHT = 240
+private const val SOUND_ICON = 64
 private const val LABEL = 0.75f

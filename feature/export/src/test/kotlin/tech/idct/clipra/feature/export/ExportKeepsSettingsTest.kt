@@ -23,6 +23,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -54,10 +55,13 @@ import tech.idct.clipra.core.model.Resolution
 import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.model.edit.DeleteClip
 import tech.idct.clipra.core.model.edit.SetLayerHidden
+import tech.idct.clipra.core.model.edit.SetLayerMuted
 import tech.idct.clipra.core.model.export.CaptionMode
 import tech.idct.clipra.core.model.export.ExportExtra
 import tech.idct.clipra.core.model.export.ExportQuality
 import tech.idct.clipra.core.model.export.ExportSettings
+import tech.idct.clipra.core.model.export.SoundFormat
+import tech.idct.clipra.core.model.export.VideoCodec
 import tech.idct.clipra.monetization.Entitlement
 import tech.idct.clipra.monetization.ads.AdConsent
 import tech.idct.clipra.monetization.ads.AdsGateway
@@ -153,16 +157,16 @@ class ExportKeepsSettingsTest {
     fun anUnsavedEditIsOnTheScreenAndInTheExport() {
         val session = openAsEditor()
         assertTrue(projectFolder().setWritable(false))
-        session.edit(SetLayerHidden("L1", hidden = true))
+        session.edit(SetLayerMuted("L1", muted = true))
 
         val export = export()
-        assertTrue(export.state.value.project!!.layers.first { it.id == "L1" }.hidden)
+        assertTrue(export.state.value.project!!.layers.first { it.id == "L1" }.muted)
         val chosen = chooseSettings(export)
 
         assertTrue(projectFolder().setWritable(true))
         export.start { id ->
             val read = files.read(id)!!
-            assertTrue(read.layers.first { it.id == "L1" }.hidden)
+            assertTrue(read.layers.first { it.id == "L1" }.muted)
             assertEquals(chosen, read.exportSettings)
             started += id
         }
@@ -190,6 +194,45 @@ class ExportKeepsSettingsTest {
 
         assertTrue(flushNow(session))
         assertEquals(chosen, files.read(project.id)!!.exportSettings)
+    }
+
+    /**
+     * Once the video is hidden, only its sound is left (#523). Its picture's settings stay as
+     * they were chosen, here ones this phone can't encode, for when there is a picture again,
+     * and no frame is drawn. MP3 can't be written yet (#524), so WAV is shown and kept.
+     */
+    @Test
+    fun aSoundLeavesThePicturesSettingsAndDrawsNoFrames() {
+        val picture = ExportSettings(resolution = Resolution.UHD, codec = VideoCodec.HEVC)
+        val stored = picture.copy(soundFormat = SoundFormat.Mp3, soundRate = 44_100)
+        val hidden = project.layers.map { it.copy(hidden = true) }
+        project = project.copy(layers = hidden, exportSettings = stored)
+        files.write(project)
+
+        val export = export()
+        val wav = picture.copy(soundRate = 44_100)
+        export.awaitState { it.settings == wav }
+        export.loadPreview(12)
+        assertFalse("frames are drawn", export.drewFrames())
+
+        export.start { started += it }
+        await { started.isNotEmpty() }
+        assertEquals(wav, files.read(project.id)!!.exportSettings)
+    }
+
+    /** The same project with its video seen draws its cover, so the check above can fail. */
+    @Test
+    fun aVideoDrawsItsCover() {
+        val export = export()
+        await { export.drewFrames() }
+        assertTrue(export.drewFrames())
+    }
+
+    /** Whether the view model has needed its renderer of frames. */
+    private fun ExportViewModel.drewFrames(): Boolean {
+        val field = ExportViewModel::class.java.getDeclaredField("stills\$delegate")
+        field.isAccessible = true
+        return (field.get(this) as Lazy<*>).isInitialized()
     }
 
     @Test

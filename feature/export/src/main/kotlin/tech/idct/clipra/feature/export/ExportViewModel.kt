@@ -49,7 +49,7 @@ data class ExportUiState(
     val proPrice: String? = null,
     /**
      * The cover frame, in the phone's header and the tablet's preview, and the frames along the
-     * project, which the tablet shows (#70).
+     * project, which the tablet shows (#70). None for a project that is only sound (#523).
      */
     val cover: Bitmap? = null,
     val strip: List<Bitmap> = emptyList(),
@@ -108,11 +108,18 @@ class ExportViewModel @Inject constructor(
         }
     }
 
-    /** Applies [settings], falling back to what this phone can encode. */
+    /**
+     * Applies [settings], falling back to what this phone can encode, or to a sound file it can
+     * write (#523): the picture's options then stay as they are, for when there is one again.
+     */
     fun change(settings: ExportSettings) {
         val project = state.value.project ?: return
         viewModelScope.launch {
-            val (fitted, support) = withContext(Dispatchers.Default) { fit(project, settings) }
+            val (fitted, support) = if (project.isSoundOnly) {
+                settings.withWritableSound() to EncoderSupport()
+            } else {
+                withContext(Dispatchers.Default) { fit(project, settings) }
+            }
             mutableState.update { it.copy(settings = fitted, support = support) }
         }
     }
@@ -123,7 +130,7 @@ class ExportViewModel @Inject constructor(
      */
     fun loadPreview(count: Int) {
         if (previewJob != null) return
-        val project = state.value.project ?: return
+        val project = state.value.project?.takeIf { !it.isSoundOnly } ?: return
         previewJob = viewModelScope.launch {
             val strip = (0 until count).mapNotNull { i ->
                 frame(project, project.durationUs * (2 * i + 1) / (2 * count), STRIP_SIDE)
@@ -139,7 +146,7 @@ class ExportViewModel @Inject constructor(
     }
 
     private fun drawCover(atUs: Long = state.value.settings.coverUs) {
-        val project = state.value.project ?: return
+        val project = state.value.project?.takeIf { !it.isSoundOnly } ?: return
         coverJob?.cancel()
         coverJob = viewModelScope.launch {
             val cover = frame(project, atUs, COVER_SIDE)

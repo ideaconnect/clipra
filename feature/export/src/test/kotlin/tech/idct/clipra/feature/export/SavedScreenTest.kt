@@ -190,7 +190,7 @@ class SavedScreenTest {
                     saved,
                     showPro = false,
                     proPrice = null,
-                    onShare = { shareVideo(app, Uri.parse(saved.uri)) },
+                    onShare = { shareSaved(app, saved) },
                     onOpenGallery = {},
                     onPro = {},
                     onBackToEditing = {},

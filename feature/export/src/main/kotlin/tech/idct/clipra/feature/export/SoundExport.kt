@@ -78,8 +78,11 @@ internal fun kilohertz(rate: Int): String = stringResource(
 
 /** What a sound export makes: "WAV · 48 kHz · stereo". */
 @Composable
-internal fun soundLine(settings: ExportSettings): String =
-    stringResource(R.string.export_sound_line, settings.soundFormat.label(), kilohertz(settings.soundRate))
+internal fun soundLine(settings: ExportSettings): String = stringResource(
+    R.string.export_sound_line,
+    settings.soundFormat.label(),
+    kilohertz(settings.soundRate),
+)
 
 /** Stands where a video shows its frame (#523). */
 @Composable

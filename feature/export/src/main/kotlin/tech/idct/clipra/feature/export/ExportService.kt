@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.AndroidEntryPoint
@@ -26,7 +27,8 @@ import javax.inject.Inject
 /**
  * Keeps an export running in the background (#58): a foreground service with a progress
  * notification (media processing on Android 15 and later, data sync before). When the export
- * ends, it leaves a "Saved to Gallery" notification that opens the Saved screen.
+ * ends, it leaves a "Saved to Gallery" notification, or where a sound went (#523), that opens the
+ * Saved screen.
  */
 @AndroidEntryPoint
 class ExportService : Service() {
@@ -53,7 +55,7 @@ class ExportService : Service() {
                     when (state) {
                         is ExportState.Running -> notify(PROGRESS_ID, progressNotification(state))
                         is ExportState.Done -> finish(doneNotification(state))
-                        is ExportState.Failed -> finish(failedNotification())
+                        is ExportState.Failed -> finish(failedNotification(state))
                         ExportState.Idle -> finish(null)
                     }
                 }
@@ -80,15 +82,8 @@ class ExportService : Service() {
     private fun progressNotification(state: ExportState): Notification {
         val running = state as? ExportState.Running
         val percent = ((running?.progress ?: 0f) * 100).toInt()
-        val title = if (running?.paused ==
-            true
-        ) {
-            R.string.export_notification_paused
-        } else {
-            R.string.export_notification_running
-        }
         return builder()
-            .setContentTitle(getString(title))
+            .setContentTitle(getString(notificationTitle(state)))
             .setContentText(running?.fileName.orEmpty())
             .setProgress(100, percent, running == null)
             .setOngoing(true)
@@ -98,13 +93,13 @@ class ExportService : Service() {
     }
 
     private fun doneNotification(state: ExportState.Done): Notification = builder()
-        .setContentTitle(getString(R.string.export_notification_done))
+        .setContentTitle(getString(notificationTitle(state)))
         .setContentText(state.fileName)
         .setAutoCancel(true)
         .build()
 
-    private fun failedNotification(): Notification = builder()
-        .setContentTitle(getString(R.string.export_notification_failed))
+    private fun failedNotification(state: ExportState.Failed): Notification = builder()
+        .setContentTitle(getString(notificationTitle(state)))
         .setAutoCancel(true)
         .build()
 
@@ -159,4 +154,15 @@ class ExportService : Service() {
             )
         }
     }
+}
+
+/** What the notification of [state] says: a sound file (#523) isn't a video in the Gallery. */
+@StringRes
+internal fun notificationTitle(state: ExportState): Int = when (state) {
+    is ExportState.Done if state.soundOnly -> R.string.export_notification_done_sound
+    is ExportState.Done -> R.string.export_notification_done
+    is ExportState.Failed -> R.string.export_notification_failed
+    is ExportState.Running if state.paused -> R.string.export_notification_paused
+    is ExportState.Running if state.soundOnly -> R.string.export_notification_running_sound
+    is ExportState.Running, ExportState.Idle -> R.string.export_notification_running
 }
