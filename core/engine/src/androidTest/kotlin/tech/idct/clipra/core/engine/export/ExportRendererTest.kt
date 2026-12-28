@@ -22,6 +22,8 @@ import org.junit.runner.RunWith
 import tech.idct.clipra.core.engine.media.MediaCache
 import tech.idct.clipra.core.engine.media.MediaInspector
 import tech.idct.clipra.core.engine.render.PauseGate
+import tech.idct.clipra.core.engine.render.TestTones
+import tech.idct.clipra.core.engine.render.TestTones.Companion.SEC
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Layer
@@ -148,5 +150,37 @@ class ExportRendererTest {
         withContext(Dispatchers.Main) {}
 
         assertFalse("${file.length()} bytes are left", file.exists())
+    }
+
+    /** Nor what was written of a failed one (#526): its music goes while it is exported. */
+    @Test
+    fun aFailedVideoLeavesNoFile() = runBlocking {
+        val root = File(context.cacheDir, "export-test/failed").apply { deleteRecursively() }
+        val tones = TestTones(context, root)
+        // Five minutes, as Media3 opens the next clips ahead: a short project may be read
+        // before its source is gone.
+        val clips = List(50) {
+            tones.clip(tones.music, it * 6 * SEC, 6 * SEC).copy(id = "clip$it")
+        }
+        val card = Clip("card", ClipType.TextCard, 0, 300 * SEC, text = TextSpec("Lisbon"))
+        val project = tones.project(
+            listOf(tones.music),
+            Layer("L1", clips = clips),
+            Layer("L2", clips = listOf(card)),
+        )
+        val file = File(context.cacheDir, "exports/${project.id}.mp4").apply { delete() }
+        val renderer = ExportRenderer(context, MediaCache(File(root, "cache")))
+        val export = async(Dispatchers.IO) {
+            runCatching { renderer.render(project, ExportSettings(), PauseGate()) {} }
+        }
+        withTimeout(60_000) { while (file.length() == 0L) delay(10) }
+
+        assertTrue(File(Uri.parse(tones.music.uri).path!!).delete())
+        val failure = withTimeout(120_000) { export.await() }.exceptionOrNull()
+
+        assertEquals(ExportFailure.MissingMedia, (failure as? ExportFailedException)?.failure)
+        assertFalse("${file.length()} bytes are left", file.exists())
+        root.deleteRecursively()
+        Unit
     }
 }
