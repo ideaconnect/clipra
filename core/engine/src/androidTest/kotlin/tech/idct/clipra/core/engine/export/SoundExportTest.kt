@@ -61,8 +61,8 @@ class SoundExportTest {
     private val renderer = ExportRenderer(context, cache)
     private val tones = TestTones(context, root)
 
-    /** Where the tests' own projects render to. */
-    private val file = File(context.cacheDir, "exports/tones.wav")
+    /** Where the tests' own projects render to; a file left there would pass for theirs. */
+    private val file = File(context.cacheDir, "exports/tones.wav").apply { delete() }
 
     /** The exports' own scope: a render that hangs fails its test and doesn't hold it. */
     private val exports = CoroutineScope(SupervisorJob() + Dispatchers.IO)
