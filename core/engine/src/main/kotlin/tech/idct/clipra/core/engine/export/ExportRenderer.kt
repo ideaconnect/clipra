@@ -382,6 +382,8 @@ class ExportRenderer(
                 exportException: ExportException,
             ) {
                 if (continuation.isActive) {
+                    // Transformer has closed the file by now, so a failed export's goes (#526).
+                    target.file.delete()
                     continuation.resumeWithException(
                         ExportFailedException(
                             failureOf(exportException),

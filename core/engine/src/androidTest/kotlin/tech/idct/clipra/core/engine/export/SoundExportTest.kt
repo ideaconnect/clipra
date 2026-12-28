@@ -49,8 +49,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * A project that is only sound, exported on a device (#523): Transformer writes its mix into a WAV
- * file, which lands in Music/Clipra; it starts and ends with the project, a pause holds it and a
- * cancel leaves nothing.
+ * file, which lands in Music/Clipra; it starts and ends with the project, a pause holds it, and a
+ * cancel or a failure leaves nothing.
  */
 @RunWith(AndroidJUnit4::class)
 class SoundExportTest {
@@ -228,6 +228,23 @@ class SoundExportTest {
         withTimeout(TIMEOUT_MS) { paused.join() }
         Log.i(TAG, "cancelled in $tookMs ms, file left: ${file.exists()}")
         assertFalse("a file is left", file.exists())
+    }
+
+    /** The music goes while it is exported: what was written by then goes too (#526). */
+    @Test
+    fun aFailedSoundLeavesNoFile() = runBlocking {
+        val gate = PauseGate()
+        val export = exports.async {
+            runCatching { renderer.render(fiveMinutes(), ExportSettings(), gate) {} }
+        }
+        closeOnceItWrites(gate)
+
+        assertTrue(File(Uri.parse(tones.music.uri).path!!).delete())
+        gate.open()
+        val failure = withTimeout(TIMEOUT_MS) { export.await() }.exceptionOrNull()
+
+        assertEquals(ExportFailure.MissingMedia, (failure as? ExportFailedException)?.failure)
+        assertFalse("${file.length()} bytes are left", file.exists())
     }
 
     private fun digest(file: File): String {
