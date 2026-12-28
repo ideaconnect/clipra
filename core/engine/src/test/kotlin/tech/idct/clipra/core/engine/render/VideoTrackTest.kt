@@ -26,7 +26,6 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowMediaCodec
 import org.robolectric.shadows.ShadowMediaExtractor
-import org.robolectric.shadows.ShadowSurface
 import org.robolectric.shadows.ShadowSurfaceTexture
 import org.robolectric.shadows.util.DataSource
 import tech.idct.clipra.core.model.HdrSignal
@@ -149,7 +148,6 @@ class VideoTrackTest {
             RecordingExtractor::class,
             RecordingCodec::class,
             RecordingSurfaceTexture::class,
-            RecordingSurface::class,
         ],
     )
     fun aVideoFrameSourceWhoseDecoderRefusesTheVideoClosesWhatItOpened() {
@@ -169,7 +167,12 @@ class VideoTrackTest {
         released.clear()
 
         val thrown = assertThrows(Throwable::class.java) {
-            VideoFrameSource(context, path, Handler(Looper.getMainLooper()))
+            VideoFrameSource(
+                context,
+                path,
+                Handler(Looper.getMainLooper()),
+                makeSurface = ::RecordingSurface,
+            )
         }
 
         assertSame(refusal, thrown)
@@ -182,7 +185,6 @@ class VideoTrackTest {
             RecordingExtractor::class,
             RecordingCodec::class,
             RecordingSurfaceTexture::class,
-            RecordingSurface::class,
         ],
     )
     fun aVideoFrameSourceOfAFileWithoutPictureClosesWhatItOpened() {
@@ -190,7 +192,12 @@ class VideoTrackTest {
         released.clear()
 
         val thrown = assertThrows(IllegalStateException::class.java) {
-            VideoFrameSource(context, path, Handler(Looper.getMainLooper()))
+            VideoFrameSource(
+                context,
+                path,
+                Handler(Looper.getMainLooper()),
+                makeSurface = ::RecordingSurface,
+            )
         }
 
         assertEquals("No picture in $path", thrown.message)
@@ -249,9 +256,9 @@ class VideoTrackTest {
         }
     }
 
-    @Implements(Surface::class)
-    class RecordingSurface : ShadowSurface() {
-        @Implementation
+    // Not a stand-in: a collected Surface calls release() on another thread, and such a call while
+    // Robolectric switches stand-ins can hand a test the wrong one (#527).
+    class RecordingSurface(texture: SurfaceTexture) : Surface(texture) {
         override fun release() {
             // A collected Surface releases itself, on another thread: the source didn't do that.
             if (Looper.getMainLooper().isCurrentThread) released += "surface"
@@ -260,7 +267,7 @@ class VideoTrackTest {
     }
 
     private companion object {
-        /** What was released, as the recording stand-ins saw it. */
+        /** What was released, as the recording stand-ins and surface saw it. */
         val released = mutableListOf<String>()
 
         const val DOLBY_VISION = MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION

@@ -32,6 +32,9 @@ import tech.idct.clipra.core.model.HdrSignal
  * needs it. Feeding each decoder and waiting for each frame in turn, one layer after another on
  * the GL thread, took a Galaxy S9 at its idle clocks about 25 ms of every canvas of three
  * layers, most of a frame.
+ *
+ * [makeSurface] makes the surface the decoder draws on from the texture; a test passes its own
+ * to see it released.
  */
 @OptIn(UnstableApi::class)
 internal class VideoFrameSource(
@@ -39,6 +42,7 @@ internal class VideoFrameSource(
     path: String,
     callbackHandler: Handler,
     private val mirrorUs: Long? = null,
+    makeSurface: (SurfaceTexture) -> Surface = ::Surface,
 ) {
     val textureId: Int = GlUtil.createExternalTexture()
 
@@ -76,7 +80,7 @@ internal class VideoFrameSource(
     private val surfaceTexture = SurfaceTexture(textureId).apply {
         setOnFrameAvailableListener({ frameAvailable.open() }, callbackHandler)
     }
-    private val surface = Surface(surfaceTexture)
+    private val surface = makeSurface(surfaceTexture)
 
     /**
      * From the extractor's times, which the codec is fed and gives back, to the file's, which
