@@ -41,6 +41,32 @@ data class Project(
             }
         }
 
+    /**
+     * Whether the project is heard and never seen (#523), so that Export makes a sound file of it:
+     * nothing is drawn, and some clip plays sound as the export mixes it. Worked out from the
+     * layers each time, never stored.
+     */
+    val isSoundOnly: Boolean
+        get() = layers.none { layer -> !layer.hidden && layer.clips.any { it.isDrawn() } } &&
+            layers.any { layer -> !layer.muted && layer.clips.any { isHeard(it) } }
+
+    /**
+     * Whether [clip] puts something on the picture. An adjustment alone changes nothing that is
+     * there. A caption counts whatever the export does with captions, so a captioned recording
+     * stays a video.
+     */
+    private fun Clip.isDrawn(): Boolean = when (type) {
+        ClipType.Video, ClipType.Photo, ClipType.TextCard, ClipType.Text, ClipType.Caption -> true
+        ClipType.Audio, ClipType.Adjustment -> false
+    }
+
+    /** Whether [clip] adds to the mix: it has a sound, isn't turned all the way down or held. */
+    private fun isHeard(clip: Clip): Boolean {
+        val asset = clip.source?.let { asset(it.mediaId) } ?: return false
+        val sounds = clip.type == ClipType.Audio || (clip.type == ClipType.Video && asset.hasAudio)
+        return sounds && clip.audio.volume > 0f && (clip.speed.rate > 0 || clip.speed.ramp != null)
+    }
+
     fun layerIndexOf(layerId: String): Int = layers.indexOfFirst { it.id == layerId }
 
     fun asset(id: String): MediaAsset? = media.firstOrNull { it.id == id }

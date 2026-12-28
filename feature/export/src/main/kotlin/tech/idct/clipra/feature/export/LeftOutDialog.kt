@@ -22,6 +22,7 @@ import tech.idct.clipra.core.model.export.LeftOutClip
  * Asks before an export that would leave clips out (#212): their media can't be read, so the
  * video would have a hole where each of them is. Lists the clips (kind, layer, time, file) and
  * offers Export anyway, Cancel and, when the editor can find the files again (#216), Find files.
+ * [soundOnly] says so for the sound of a project without a picture (#523).
  */
 @Composable
 fun LeftOutDialog(
@@ -29,6 +30,7 @@ fun LeftOutDialog(
     onExportAnyway: () -> Unit,
     onCancel: () -> Unit,
     onFind: (() -> Unit)? = null,
+    soundOnly: Boolean = false,
 ) {
     val colors = ClipraTheme.colors
     AlertDialog(
@@ -42,7 +44,15 @@ fun LeftOutDialog(
                     .testTag("left-out"),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(stringResource(R.string.export_left_out_body))
+                Text(
+                    stringResource(
+                        if (soundOnly) {
+                            R.string.export_left_out_body_sound
+                        } else {
+                            R.string.export_left_out_body
+                        },
+                    ),
+                )
                 clips.forEach { LeftOutRow(it) }
             }
         },

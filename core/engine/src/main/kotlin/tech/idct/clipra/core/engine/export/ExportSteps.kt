@@ -11,6 +11,7 @@ import tech.idct.clipra.core.engine.media.VoiceCleaner
 import tech.idct.clipra.core.engine.render.PauseGate
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.export.ExportSettings
+import tech.idct.clipra.core.model.export.SoundFormat
 import java.io.File
 
 /**
@@ -32,6 +33,7 @@ internal interface ExportSteps {
     suspend fun publish(
         file: File,
         displayName: String,
+        sound: SoundFormat?,
         inserted: (Uri) -> Unit,
         deleted: (Uri) -> Unit,
     ): Uri
@@ -74,9 +76,10 @@ internal class DefaultExportSteps(
     override suspend fun publish(
         file: File,
         displayName: String,
+        sound: SoundFormat?,
         inserted: (Uri) -> Unit,
         deleted: (Uri) -> Unit,
-    ): Uri = renderer.publish(file, displayName, inserted, deleted)
+    ): Uri = renderer.publish(file, displayName, sound, inserted, deleted)
 
     override suspend fun displayName(uri: Uri): String? = extras.displayName(uri)
 

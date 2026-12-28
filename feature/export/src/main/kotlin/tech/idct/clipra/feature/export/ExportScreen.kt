@@ -76,6 +76,7 @@ data class EncoderSupport(
 /**
  * Export (Export board): resolution, frame rate, codec, quality and captions, with the size
  * estimate of the spec. Options the phone can't encode stay visible, disabled, with the reason.
+ * A project that is only sound (#523) gets a sound file's options instead ([SoundOptions]).
  */
 @Composable
 fun ExportScreen(
@@ -120,8 +121,8 @@ fun ExportScreen(
 }
 
 /**
- * Resolution, frame rate, codec, quality (or a custom bitrate) and captions; phone and tablet
- * show them alike.
+ * Resolution, frame rate, codec, quality (or a custom bitrate) and captions, or a sound file's
+ * options; phone and tablet show them alike.
  */
 @Composable
 internal fun ExportOptions(
@@ -130,6 +131,10 @@ internal fun ExportOptions(
     support: EncoderSupport,
     onChange: (ExportSettings) -> Unit,
 ) {
+    if (project.isSoundOnly) {
+        SoundOptions(settings, onChange)
+        return
+    }
     Section(stringResource(R.string.export_resolution)) {
         SegmentedControl(
             segments = Resolution.entries.map { resolution ->
@@ -202,7 +207,7 @@ internal fun ExportOptions(
 /**
  * Also save (#59): the files that go next to the video, as check chips. Captions are offered when
  * the project has some, and are on and fixed while they are a separate file anyway; the sound
- * when something plays some.
+ * when something plays some. Next to a sound file (#523) only the project goes.
  */
 @Composable
 internal fun AlsoSave(
@@ -217,6 +222,7 @@ internal fun AlsoSave(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ALSO_SAVE.forEach { extra ->
+                if (project.isSoundOnly && extra != ExportExtra.Project) return@forEach
                 if (extra == ExportExtra.Captions && !hasCaptions) return@forEach
                 if (extra == ExportExtra.Audio && !project.hasSound) return@forEach
                 val fixed = extra == ExportExtra.Captions && settings.captions == CaptionMode.Srt
@@ -280,7 +286,7 @@ private fun ExportExtra.labelRes(): Int = when (this) {
 }
 
 @Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
+internal fun Section(title: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = title,
@@ -291,7 +297,10 @@ private fun Section(title: String, content: @Composable () -> Unit) {
     }
 }
 
-/** The project's name and length beside its cover frame, as the Export board shows it. */
+/**
+ * The project's name and length beside its cover frame, as the Export board shows it. A project
+ * that is only sound (#523) has an icon there, and no ratio.
+ */
 @Composable
 private fun ProjectSummary(project: Project, cover: Bitmap?) {
     val colors = ClipraTheme.colors
@@ -300,43 +309,63 @@ private fun ProjectSummary(project: Project, cover: Bitmap?) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val ratio = project.format.ratio
-        val scale = 56f / maxOf(ratio.width, ratio.height)
-        Box(modifier = Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-            Box(
+        if (project.isSoundOnly) {
+            SoundPicture(
+                iconSize = ClipraDimens.IconSize,
                 modifier = Modifier
-                    .size((ratio.width * scale).dp, (ratio.height * scale).dp)
+                    .size(56.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(colors.surfaceRaised)
-                    .testTag("export-cover"),
-            ) {
-                cover?.let {
-                    Image(
-                        bitmap = remember(it) { it.asImageBitmap() },
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
+                    .background(colors.surfaceRaised),
+            )
+        } else {
+            Cover(project, cover)
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(text = project.name, style = type.sectionTitle, color = colors.textPrimary)
             Text(
-                text = stringResource(
-                    R.string.export_project_line,
-                    formatDuration(project.durationUs),
-                    ratio.label,
-                    pluralStringResource(
-                        R.plurals.export_layers,
-                        project.layers.size,
-                        project.layers.size,
-                    ),
-                ),
+                text = projectLine(project),
                 style = type.meta.copy(fontSize = type.chip.fontSize),
                 color = colors.textSecondary,
             )
         }
+    }
+}
+
+/** The cover frame, in the project's ratio. */
+@Composable
+private fun Cover(project: Project, cover: Bitmap?) {
+    val ratio = project.format.ratio
+    val scale = 56f / maxOf(ratio.width, ratio.height)
+    Box(modifier = Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .size((ratio.width * scale).dp, (ratio.height * scale).dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(ClipraTheme.colors.surfaceRaised)
+                .testTag("export-cover"),
+        ) {
+            cover?.let {
+                Image(
+                    bitmap = remember(it) { it.asImageBitmap() },
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+    }
+}
+
+/** "0:42 · 9:16 · 6 layers", or without the ratio when nothing is seen (#523). */
+@Composable
+internal fun projectLine(project: Project): String {
+    val length = formatDuration(project.durationUs)
+    val count = project.layers.size
+    val layers = pluralStringResource(R.plurals.export_layers, count, count)
+    return if (project.isSoundOnly) {
+        stringResource(R.string.export_project_line_sound, length, layers)
+    } else {
+        stringResource(R.string.export_project_line, length, project.format.ratio.label, layers)
     }
 }
 
@@ -349,6 +378,7 @@ internal fun Estimate(
 ) {
     val colors = ClipraTheme.colors
     val type = ClipraTheme.typography
+    val soundOnly = project.isSoundOnly
     Column {
         HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
         Column(
@@ -367,7 +397,13 @@ internal fun Estimate(
                 Text(
                     text = stringResource(
                         R.string.export_megabytes,
-                        formatEstimate(settings.estimatedMegabytes(project.durationUs)),
+                        formatEstimate(
+                            if (soundOnly) {
+                                settings.estimatedSoundMegabytes(project.durationUs)
+                            } else {
+                                settings.estimatedMegabytes(project.durationUs)
+                            },
+                        ),
                     ),
                     style = type.metaStrong.copy(fontSize = type.screenTitle.fontSize),
                     color = colors.textPrimary,
@@ -379,15 +415,17 @@ internal fun Estimate(
                 Text(
                     text = stringResource(
                         R.string.export_rate,
-                        "%.1f".format(settings.videoMbps),
-                        settings.codec.label(),
+                        "%.1f".format(if (soundOnly) settings.soundMbps else settings.videoMbps),
+                        if (soundOnly) settings.soundFormat.label() else settings.codec.label(),
                     ),
                     style = type.meta.copy(fontSize = type.chip.fontSize),
                     color = colors.textSecondary,
                 )
             }
             PrimaryButton(
-                text = stringResource(R.string.export_to_gallery),
+                text = stringResource(
+                    if (soundOnly) R.string.export_to_gallery_sound else R.string.export_to_gallery,
+                ),
                 onClick = onExport,
                 leadingIcon = ClipraIcons.Export,
                 enabled = project.durationUs > 0,

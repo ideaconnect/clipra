@@ -46,9 +46,24 @@ enum class ExportExtra(val extension: String, val mimeType: String) {
     Project("otio", "application/octet-stream"),
 }
 
+/** The sound files a project that is only sound exports to (#523). */
+@Serializable
+enum class SoundFormat(val extension: String, val mimeType: String) {
+    /** 16-bit stereo PCM. */
+    Wav("wav", "audio/x-wav"),
+
+    /**
+     * Not written yet (#524): [ExportSettings.withWritableSound] gives [Wav] for it. It is
+     * declared already because a project file with a name this version doesn't know can't be
+     * read at all, and the files travel between phones and the desktop.
+     */
+    Mp3("mp3", "audio/mpeg"),
+}
+
 /**
  * Export options (Export board, docs/product/spec.md section 16). The output keeps the project's
- * ratio; [resolution] is its short side.
+ * ratio; [resolution] is its short side. A project that is only sound (`Project.isSoundOnly`)
+ * exports by [soundFormat] and [soundRate] instead, and leaves the picture's options as they are.
  */
 @Serializable
 data class ExportSettings(
@@ -68,6 +83,13 @@ data class ExportSettings(
     val extras: Set<ExportExtra> = emptySet(),
     /** The cover's moment on the timeline: where the playhead was when Export opened. */
     val coverUs: Long = 0,
+    /** The file a project that is only sound is exported to (#523). */
+    val soundFormat: SoundFormat = SoundFormat.Wav,
+    /**
+     * That file's sample rate in hertz, one of [SOUND_RATES]. Stored as a number, so that a rate
+     * a later version offers doesn't make the project unreadable here.
+     */
+    val soundRate: Int = DEFAULT_SOUND_RATE,
 ) {
     fun outputSize(project: Project): Size = project.format.copy(resolution = resolution).outputSize
 
@@ -85,9 +107,15 @@ data class ExportSettings(
     /**
      * The files this export saves next to the video: the [extras], and the captions also when
      * they are a separate file. Captions only when there are some, sound only when some plays.
+     * Next to a sound file (#523) only the project: it has no frame for a cover and shows no
+     * captions.
      */
     fun savedExtras(project: Project): Set<ExportExtra> = buildSet {
         addAll(extras)
+        if (project.isSoundOnly) {
+            retainAll(setOf(ExportExtra.Project))
+            return@buildSet
+        }
         if (captions == CaptionMode.Srt) add(ExportExtra.Captions)
         if (Srt.cues(project).isEmpty()) remove(ExportExtra.Captions)
         if (!project.hasSound) remove(ExportExtra.Audio)
@@ -118,8 +146,30 @@ data class ExportSettings(
     fun estimatedMegabytes(durationUs: Long): Double =
         videoMbps * durationUs / 1_000_000.0 / 8 + AUDIO_MB
 
+    /**
+     * These settings with a sound file this version can write (#523): WAV until there is an MP3
+     * encoder (#524), as an unsupported codec falls back to H.264, at one of [SOUND_RATES].
+     */
+    fun withWritableSound(): ExportSettings = copy(
+        soundFormat = SoundFormat.Wav,
+        soundRate = soundRate.takeIf { it in SOUND_RATES } ?: DEFAULT_SOUND_RATE,
+    )
+
+    /** The bitrate of the sound file (#523): two channels of 16 bits at [soundRate]. */
+    val soundMbps: Double get() = soundRate * SOUND_FRAME_BYTES * 8 / 1_000_000.0
+
+    /** The size of the sound file (#523): sample rate × 4 bytes × duration, in megabytes. */
+    fun estimatedSoundMegabytes(durationUs: Long): Double = soundMbps * durationUs / 1_000_000.0 / 8
+
     companion object {
         const val AUDIO_MB = 1.3
+
+        /** The sample rates a sound file takes, in hertz (#523). */
+        val SOUND_RATES = listOf(44_100, 48_000)
+        const val DEFAULT_SOUND_RATE = 48_000
+
+        /** A 16-bit sample for each of the two channels. */
+        private const val SOUND_FRAME_BYTES = 4
 
         /** The bitrates a custom bitrate takes, in Mbps. */
         const val CUSTOM_MBPS_MIN = 0.5

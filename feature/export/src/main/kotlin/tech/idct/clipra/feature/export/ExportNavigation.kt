@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -122,6 +121,7 @@ private fun ExportRoute(actions: ExportActions, viewModel: ExportViewModel = hil
             clips = state.leftOut,
             onExportAnyway = { viewModel.exportAnyway(actions.onStarted) },
             onCancel = viewModel::keepLeftOut,
+            soundOnly = project.isSoundOnly,
             onFind = actions.onFindMissing?.let { find ->
                 {
                     viewModel.keepLeftOut()
@@ -218,14 +218,13 @@ private fun SavedRoute(
         return
     }
     val context = LocalContext.current
-    val uri = Uri.parse(saved.uri)
     ReadableWidth {
         SavedScreen(
             saved = saved,
             showPro = !pro,
             proPrice = proPrice,
-            onShare = { shareVideo(context, uri) },
-            onOpenGallery = { openInGallery(context, uri) },
+            onShare = { shareSaved(context, saved) },
+            onOpenGallery = { openSaved(context, saved) },
             onPro = actions.onPro,
             onBackToEditing = actions.onKeepEditing,
         )

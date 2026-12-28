@@ -128,6 +128,8 @@ Screens: `Audio`, `Audio--before`, `TabletAudio`, `TabletAudio--music-selected`.
 - Beat markers on music; cuts snap to beats.
 - Record voiceover onto the first free layer at the playhead. Detach audio from a video clip to a free layer.
 - "Apply to all clips with speech".
+- The preview and every export are in stereo. A mono sound, such as a voiceover or a cleaned voice, plays on both sides and leaves the others their left and right (#523).
+- Detach audio (Extract on the phone), turn Linked off and delete the video, and the project is only sound: Export then makes a sound file (section 16).
 
 ## 12. Auto captions
 
@@ -186,6 +188,13 @@ Screens: `Export`, `Export--4k-hevc-high`, `ExportProgress`, `ExportProgress--pa
 - Export renders from original media and keeps running in the background with a notification. Pause, resume, cancel. Deleting the project meanwhile does not stop its export.
 - When done: Saved to Gallery screen with play, Share, Open Gallery, Back to editing.
 - Free users see two ads per export (section 17).
+- **Only sound (#523).** A project with something to hear and nothing to see exports a sound file instead of a video. Nothing to see means no video, photo, text card, text or caption on a layer that isn't hidden; an adjustment clip alone shows nothing, and captions count as a picture whatever Captions is set to. Something to hear means a sound on a layer that isn't muted, at a volume above 0 and not held by a freeze. So a hidden video whose sound plays exports as a sound. Clipra works this out from the project each time. There is no board for it; the screens reuse the Export boards' parts.
+  - In place of Resolution, Frame rate, Codec, Quality and Captions: Format, WAV (lossless, 16-bit stereo), and Sample rate, 44.1 or 48 kHz (default 48). MP3 is to follow (#524).
+  - Also save offers only the project `.otio`. An icon stands where the cover and the tablet's filmstrip are.
+  - Estimated size = sample rate × 4 bytes × duration: 42 s at 48 kHz are 8.1 MB.
+  - The file is `<project-name>.wav` in Music/Clipra. The progress counts time ("0:12 of 0:42") instead of frames, and the texts, notifications included, speak of a sound. The Saved screen plays it, and has Share and Open.
+  - The project keeps the choice as `soundFormat` (`Wav` or `Mp3`) and `soundRate` (in Hz) of its export settings, beside the picture's, which stay as they were chosen. A project that asks for MP3, or for another rate, opens and exports as WAV, at 48 kHz.
+  - Missing media, pause, cancel, the background and ads work as for a video.
 
 ## 17. Ads and Clipra Pro
 

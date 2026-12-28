@@ -25,9 +25,16 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import tech.idct.clipra.core.engine.render.PauseGate
+import tech.idct.clipra.core.model.Clip
+import tech.idct.clipra.core.model.ClipType
+import tech.idct.clipra.core.model.Layer
+import tech.idct.clipra.core.model.MediaAsset
+import tech.idct.clipra.core.model.MediaKind
+import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.export.ExportExtra
 import tech.idct.clipra.core.model.export.ExportSettings
+import tech.idct.clipra.core.model.export.SoundFormat
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -75,6 +82,12 @@ class ExportManagerTest {
 
         /** For each published video, whether its cache file was there when it was published. */
         val renderedThere = mutableListOf<Boolean>()
+
+        /** The name and, for a sound file (#523), the format each export was published with. */
+        val published = mutableListOf<Pair<String, SoundFormat?>>()
+
+        /** The settings each render got. */
+        val rendered = mutableListOf<ExportSettings>()
         var reached: Step? = null
         private var exporting = ""
         private var progress: (Float) -> Unit = {}
@@ -89,6 +102,7 @@ class ExportManagerTest {
             exporting = project.id
             progress = onProgress
             renders += project.id
+            rendered += settings
             // As the real one does: the project's cache file, made again.
             val file = File(folder.root, "exports/${project.id}.mp4").apply {
                 parentFile?.mkdirs()
@@ -102,10 +116,12 @@ class ExportManagerTest {
         override suspend fun publish(
             file: File,
             displayName: String,
+            sound: SoundFormat?,
             inserted: (Uri) -> Unit,
             deleted: (Uri) -> Unit,
         ): Uri {
             renderedThere += file.exists()
+            published += displayName to sound
             val uri = insert(inserted)
             hold(Step.Publish)
             return uri
@@ -247,6 +263,7 @@ class ExportManagerTest {
         override suspend fun publish(
             file: File,
             displayName: String,
+            sound: SoundFormat?,
             inserted: (Uri) -> Unit,
             deleted: (Uri) -> Unit,
         ): Uri = files.save(
@@ -299,6 +316,21 @@ class ExportManagerTest {
 
     private fun project(id: String) = Project(id = id, name = "Lisbon weekend")
 
+    /** 42 s of music and nothing to see (#523). */
+    private fun sound(id: String) = Project(
+        id = id,
+        name = "Lisbon weekend",
+        media = listOf(MediaAsset("fado", "content://1", MediaKind.Audio, hasAudio = true)),
+        layers = listOf(
+            Layer(
+                "L1",
+                clips = listOf(
+                    Clip("a", ClipType.Audio, 0, 42_000_000, MediaRef("fado", 0, 42_000_000)),
+                ),
+            ),
+        ),
+    )
+
     private fun TestScope.exports(): Pair<ExportManager, FakeSteps> {
         val steps = FakeSteps()
         return ExportManager(steps, backgroundScope) to steps
@@ -313,30 +345,34 @@ class ExportManagerTest {
     }
 
     /** Starts an export, cancels it in [step] and checks that it saved nothing. */
-    private fun cancelIn(step: Step, failsAfterCancel: Boolean = false, returns: Boolean = false) =
-        runTest {
-            val (manager, steps) = exports()
-            val events = eventsOf(manager)
-            steps.plans["p"] = Plan(
-                holdIn = step,
-                failsAfterCancel = failsAfterCancel,
-                returnsAfterCancel = returns,
-            )
+    private fun cancelIn(
+        step: Step,
+        failsAfterCancel: Boolean = false,
+        returns: Boolean = false,
+        project: Project = project("p"),
+    ) = runTest {
+        val (manager, steps) = exports()
+        val events = eventsOf(manager)
+        steps.plans["p"] = Plan(
+            holdIn = step,
+            failsAfterCancel = failsAfterCancel,
+            returnsAfterCancel = returns,
+        )
 
-            manager.start(project("p"), ExportSettings())
-            runCurrent()
-            assertEquals(step, steps.reached)
-            manager.cancel()
-            runCurrent()
+        manager.start(project, ExportSettings())
+        runCurrent()
+        assertEquals(step, steps.reached)
+        manager.cancel()
+        runCurrent()
 
-            assertEquals("$step", ExportState.Idle, manager.state.value)
-            assertEquals("$step", listOf(ExportEvent.Started, ExportEvent.Cancelled), events)
-            assertEquals("$step: the URIs handed out", steps.inserted, steps.deleted)
-            if (step != Step.Render || returns) {
-                assertTrue("$step", steps.inserted.isNotEmpty())
-                assertFalse("$step", File(folder.root, "exports/p.mp4").exists())
-            }
+        assertEquals("$step", ExportState.Idle, manager.state.value)
+        assertEquals("$step", listOf(ExportEvent.Started, ExportEvent.Cancelled), events)
+        assertEquals("$step: the URIs handed out", steps.inserted, steps.deleted)
+        if (step != Step.Render || returns) {
+            assertTrue("$step", steps.inserted.isNotEmpty())
+            assertFalse("$step", File(folder.root, "exports/p.mp4").exists())
         }
+    }
 
     @Test
     fun aCancelDuringTheRenderSavesNothing() = cancelIn(Step.Render)
@@ -359,6 +395,80 @@ class ExportManagerTest {
     @Test
     fun aStepThatMissesTheCancelSavesNothing() {
         for (step in Step.entries) cancelIn(step, returns = true)
+    }
+
+    /**
+     * A project that is only sound (#523) is a .wav from the start, published as one, and done
+     * says so. MP3 can't be written yet, so it falls back; the rate is as chosen.
+     */
+    @Test
+    fun aProjectThatIsOnlySoundBecomesASoundFile() = runTest {
+        val (manager, steps) = exports()
+        val plan = Plan(holdIn = Step.Render)
+        steps.plans["p"] = plan
+
+        manager.start(
+            sound("p"),
+            ExportSettings(soundFormat = SoundFormat.Mp3, soundRate = 44_100),
+        )
+        runCurrent()
+        val running = manager.state.value as ExportState.Running
+        assertTrue(running.soundOnly)
+        assertEquals("lisbon-weekend.wav", running.fileName)
+        assertEquals(42_000_000, running.durationUs)
+        val wav = ExportSettings(soundRate = 44_100)
+        assertEquals(listOf(wav), steps.rendered)
+        plan.go.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf<Any>("lisbon-weekend.wav" to SoundFormat.Wav), steps.published)
+        val done = manager.state.value as ExportState.Done
+        assertTrue(done.soundOnly)
+        assertEquals("audio/x-wav", done.mimeType)
+        assertEquals(wav, done.settings)
+        assertFalse(done.captionsBurnedIn)
+    }
+
+    /** The same project with a photo on it is a video as before. */
+    @Test
+    fun aProjectWithAPictureStaysAVideo() = runTest {
+        val (manager, steps) = exports()
+        val photo = Clip("photo", ClipType.Photo, 0, 1_000_000)
+        val seen = sound("p").let {
+            it.copy(layers = it.layers + Layer("L2", clips = listOf(photo)))
+        }
+        val mp3 = ExportSettings(soundFormat = SoundFormat.Mp3)
+
+        manager.start(seen, mp3)
+        runCurrent()
+
+        assertEquals(listOf<Any>("lisbon-weekend.mp4" to null), steps.published)
+        val done = manager.state.value as ExportState.Done
+        assertFalse(done.soundOnly)
+        assertEquals("video/mp4", done.mimeType)
+        // Its sound file's settings are left as they are for when it has no picture again.
+        assertEquals(mp3, done.settings)
+    }
+
+    @Test
+    fun aCancelledSoundSavesNothing() {
+        for (step in Step.entries) cancelIn(step, project = sound("p"))
+    }
+
+    @Test
+    fun aSoundThatFailsSaysItWasASound() = runTest {
+        val (manager, steps) = exports()
+        val plan = Plan(holdIn = Step.Render)
+        steps.plans["p"] = plan
+
+        manager.start(sound("p"), ExportSettings())
+        runCurrent()
+        plan.go.completeExceptionally(ExportFailedException(ExportFailure.MissingMedia))
+        runCurrent()
+
+        val failed = manager.state.value as ExportState.Failed
+        assertEquals(ExportFailure.MissingMedia, failed.failure)
+        assertTrue(failed.soundOnly)
     }
 
     @Test
