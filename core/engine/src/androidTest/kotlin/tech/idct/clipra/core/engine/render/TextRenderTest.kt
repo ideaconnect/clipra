@@ -73,16 +73,15 @@ class TextRenderTest {
             maxImageSide = 4096,
         )
         val timeline = ProjectRender.timeline(project, resolver)
-        val card = timeline.layers[0].clips.single().source as RenderSource.Image
-        assertEquals(3840, card.bitmap.width)
-        assertEquals(2160, card.bitmap.height)
+        val card = timeline.layers[0].clips.single().source as RenderSource.Drawn
+        val (strokes, soft) = card.use { bitmap ->
+            assertEquals(3840, bitmap.width)
+            assertEquals(2160, bitmap.height)
+            edges(bitmap, 1080) to softPixels(bitmap, 1080)
+        }!!
         // Each stroke edge is at most two pixels of antialiasing.
-        val strokes = edges(card.bitmap, 1080)
         assertTrue("no strokes", strokes > 0)
-        assertTrue(
-            "soft ${softPixels(card.bitmap, 1080)} for $strokes edges",
-            softPixels(card.bitmap, 1080) <= strokes * 2,
-        )
+        assertTrue("soft $soft for $strokes edges", soft <= strokes * 2)
     }
 
     /** Pixels on row [y] between dark and light. */

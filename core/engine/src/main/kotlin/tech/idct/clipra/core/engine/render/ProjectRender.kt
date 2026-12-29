@@ -25,11 +25,20 @@ import tech.idct.clipra.core.model.timelineAt
  * null for media that is missing (moved or deleted); its clips are then left out.
  */
 interface MediaResolver {
-    /** A file path or content URI for a video or sound asset. */
+    /** A file path or content URI for an asset; for a photo it says only that it opens. */
     fun source(asset: MediaAsset): String?
 
-    /** The decoded picture of a photo asset. */
+    /** The decoded picture of a photo asset; null when it can't be read or is no picture. */
     fun image(asset: MediaAsset): Bitmap?
+
+    /**
+     * Whether the pictures [image] and [text] give are kept here to be given again (#534). Whoever
+     * draws one recycles it afterwards only when they aren't.
+     */
+    val keepsPictures: Boolean get() = false
+
+    /** Has [image]'s picture made in the background, where pictures are kept (#534). */
+    fun prepareImage(asset: MediaAsset) = Unit
 
     /** A text clip drawn at [width] × [height] (#31); a [card] fills it with its colour. */
     fun text(spec: TextSpec, card: Boolean, width: Int, height: Int): Bitmap?
@@ -268,8 +277,7 @@ object ProjectRender {
         val enterLength = Animations.enterLengthUs(animation, clip.durationUs)
         val exitLength = Animations.exitLengthUs(animation, clip.durationUs)
         // As large as the still text is drawn (larger when scaled up).
-        val drawn = (still.source as? RenderSource.Image)?.bitmap
-        val factor = drawn?.let { it.width.toFloat() / width } ?: 1f
+        val factor = textFactor(clip)
 
         // One piece per frame of the timeline's grid, at that frame's moment.
         fun frameAt(k: Long) = k * 1_000_000L / frameRate
@@ -325,6 +333,15 @@ object ProjectRender {
     /** A text clip with an animation in or out (#33), drawn a frame at a time. */
     private fun Clip.animatesText() = isText() && animation?.let { it.enter ?: it.exit } != null
 
+    /**
+     * How many times the frame's size a text is drawn at: more than once when it is scaled up, at
+     * its largest keyframe, so it stays sharp.
+     */
+    private fun textFactor(clip: Clip): Float {
+        val scales = clip.transform.keyframes.map { it.value.scale } + clip.transform.value.scale
+        return scales.max().coerceIn(1f, MAX_TEXT_FACTOR)
+    }
+
     private fun renderClip(
         project: Project,
         clip: Clip,
@@ -334,20 +351,16 @@ object ProjectRender {
     ): RenderClip? {
         if (clip.type == ClipType.TextCard || clip.type == ClipType.Text) {
             val spec = clip.text ?: return null
-            // Drawn at the frame's size, larger when scaled up (at its largest keyframe), so it
-            // stays sharp.
-            val largest = (
-                clip.transform.keyframes.map { it.value.scale } +
-                    clip.transform.value.scale
-                ).max()
-            val factor = largest.coerceIn(1f, MAX_TEXT_FACTOR)
-            val bitmap = media.text(
-                spec,
-                card = clip.type == ClipType.TextCard,
-                width = (width * factor).toInt(),
-                height = (height * factor).toInt(),
-            ) ?: return null
-            return renderClipOf(clip, RenderSource.Image(bitmap))
+            val factor = textFactor(clip)
+            val text = RenderSource.Drawn(kept = media.keepsPictures) {
+                media.text(
+                    spec,
+                    card = clip.type == ClipType.TextCard,
+                    width = (width * factor).toInt(),
+                    height = (height * factor).toInt(),
+                )
+            }
+            return renderClipOf(clip, text)
         }
         // An adjustment clip (#23) grades and filters the layers below it.
         if (clip.type == ClipType.Adjustment) return renderClipOf(clip, RenderSource.Adjustment)
@@ -361,7 +374,13 @@ object ProjectRender {
 
             ClipType.Audio -> media.source(asset)?.let { RenderSource.Audio(it, ref.inPointUs) }
 
-            ClipType.Photo -> media.image(asset)?.let { RenderSource.Image(it) }
+            // Decoded when it shows (#534). A file that opens and is no picture draws nothing.
+            ClipType.Photo -> media.source(asset)?.let {
+                RenderSource.Drawn(
+                    kept = media.keepsPictures,
+                    prepare = { media.prepareImage(asset) }.takeIf { media.keepsPictures },
+                ) { media.image(asset) }
+            }
 
             // Captions are drawn by captionClips; text and adjustments above.
             else -> null
