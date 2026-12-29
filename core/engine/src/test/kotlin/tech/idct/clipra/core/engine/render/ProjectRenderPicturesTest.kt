@@ -21,6 +21,7 @@ import tech.idct.clipra.core.model.Animation
 import tech.idct.clipra.core.model.Animations
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
+import tech.idct.clipra.core.model.Keyframe
 import tech.idct.clipra.core.model.Keyframed
 import tech.idct.clipra.core.model.Layer
 import tech.idct.clipra.core.model.MediaAsset
@@ -204,6 +205,29 @@ class ProjectRenderPicturesTest {
             assertEquals(1439 to 2559, piece.drawn().use { it.width to it.height })
         }
         assertEquals(List(3) { 1439 to 2559 }, media.texts)
+    }
+
+    @Test
+    fun aTextIsDrawnAsLargeAsItsLargestKeyframeUpToTwiceTheFrame() {
+        fun drawn(vararg scales: Float): Pair<Int, Int>? {
+            val keyframes = scales.mapIndexed { i, scale ->
+                Keyframe(i * 1_000_000L, Transform(scale = scale))
+            }
+            val clip = Clip(
+                "title",
+                ClipType.Text,
+                0,
+                3_000_000,
+                text = TextSpec("Day one"),
+                transform = Keyframed(Transform(), keyframes),
+            )
+            val layers = listOf(Layer("L1", clips = listOf(clip)))
+            val rendered = layer(Project(id = "p", name = "Texts", layers = layers))
+            return rendered.clips.single().drawn().use { it.width to it.height }
+        }
+        // The largest is neither the first nor the last.
+        assertEquals(1620 to 2880, drawn(1f, 1.5f, 1.25f))
+        assertEquals(2160 to 3840, drawn(1f, 3f))
     }
 
     @Test
