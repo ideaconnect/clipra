@@ -166,6 +166,33 @@ class CachingResolverTest {
     }
 
     @Test
+    fun aDroppedPictureIsNotRecycled() {
+        // Room for one of the 40 × 30 pictures.
+        val media = CachingResolver(inner, PictureCache(queued, maxBytes = 40 * 30 * 4))
+        val held = media.image(photo("a"))!!
+        media.image(photo("b"))
+        assertTrue(held !== media.image(photo("a")))
+        // The GL thread may still be uploading it.
+        assertFalse(held.isRecycled)
+    }
+
+    @Test
+    fun aTextIsKeptPerSizeAndAsTextOrAsCard() {
+        val media = CachingResolver(inner, PictureCache(queued))
+        val spec = TextSpec("Day one")
+        fun text(width: Int, height: Int, card: Boolean = false) =
+            media.text(spec, card, width, height)!!
+
+        val text = text(540, 960)
+        assertSame(text, text(540, 960))
+        assertTrue(text !== text(540, 960, card = true))
+        // Scaled up, then in a square project and in a wide one.
+        for ((width, height) in listOf(810 to 1440, 540 to 540, 960 to 540)) {
+            assertEquals(width to height, text(width, height).let { it.width to it.height })
+        }
+    }
+
+    @Test
     fun aPhotoFoundAgainElsewhereIsReadFromThere() {
         val media = CachingResolver(inner, PictureCache(queued))
         val old = media.image(photo("a", "file:///old.jpg"))
