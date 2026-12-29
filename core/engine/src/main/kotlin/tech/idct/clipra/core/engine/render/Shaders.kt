@@ -43,7 +43,10 @@ internal object Shaders {
         }
     """
 
-    /** A decoded video frame (external texture) with an opacity. */
+    /**
+     * A decoded video frame (external texture) with an opacity. Frames are opaque, and so
+     * premultiplied as they are (see [ALPHA]).
+     */
     const val CLIP_EXTERNAL = """
         #extension GL_OES_EGL_image_external : require
         precision mediump float;
@@ -154,15 +157,17 @@ internal object Shaders {
         }
     """
 
-    /** A bitmap (photo, text) with an opacity. */
+    /**
+     * A texture of the compositor's own or a bitmap (photo, text) with an opacity,
+     * premultiplied in and out.
+     */
     const val CLIP_2D = """
         precision mediump float;
         uniform sampler2D uTex;
         uniform float uOpacity;
         varying vec2 vTex;
         void main() {
-            vec4 c = texture2D(uTex, vTex);
-            gl_FragColor = vec4(c.rgb, c.a * uOpacity);
+            gl_FragColor = texture2D(uTex, vTex) * uOpacity;
         }
     """
 
@@ -172,6 +177,18 @@ internal object Shaders {
         #else
         precision mediump float;
         #endif
+    """
+
+    /**
+     * Every texture that holds a picture has premultiplied colours, as Android's bitmaps do,
+     * from the upload to the canvas, so a read that mixes neighbours (a blur's taps, the
+     * texture filter) gives empty pixels no weight. A shader that calculates with colours
+     * divides right after it reads ([straight]) and multiplies right before it writes.
+     */
+    private const val ALPHA = """
+        vec4 premul(vec4 c) { return vec4(c.rgb * c.a, c.a); }
+        vec4 unpremul(vec4 p) { return p.a > 0.0 ? vec4(p.rgb / p.a, p.a) : vec4(0.0); }
+        vec4 straight(sampler2D tex, vec2 uv) { return unpremul(texture2D(tex, uv)); }
     """
 
     /**
@@ -248,16 +265,18 @@ internal object Shaders {
     """
 
     /**
-     * Blends a clip layer (uSrc, straight alpha) onto the canvas (uDst) with one of the 16 blend
-     * modes. Where the clip is transparent the canvas is unchanged.
+     * Blends a clip layer (uSrc, premultiplied) onto the opaque canvas (uDst) at uOpacity with
+     * one of the 16 blend modes. Where the clip is transparent the canvas is unchanged.
      */
-    const val BLEND = PRECISION + BLEND_FUNCTIONS + """
+    const val BLEND = PRECISION + ALPHA + BLEND_FUNCTIONS + """
         uniform sampler2D uDst;
         uniform sampler2D uSrc;
+        uniform float uOpacity;
         varying vec2 vTex;
         void main() {
             vec4 d = texture2D(uDst, vTex);
-            vec4 s = texture2D(uSrc, vTex);
+            vec4 s = straight(uSrc, vTex);
+            s.a *= uOpacity;
             vec3 c = mix(d.rgb, clamp(blendColor(d.rgb, s.rgb), 0.0, 1.0), s.a);
             gl_FragColor = vec4(c, s.a + d.a * (1.0 - s.a));
         }
@@ -269,7 +288,7 @@ internal object Shaders {
      * grid of tiles, blended between two slices) at its strength, and the vignette. Left of
      * [uSplit] the picture shows as it was, for the Color board's before and after.
      */
-    const val GRADE = PRECISION + """
+    const val GRADE = PRECISION + ALPHA + """
         uniform sampler2D uTex;
         uniform sampler2D uLut;
         uniform vec3 uGain;
@@ -367,9 +386,9 @@ internal object Shaders {
         }
 
         void main() {
-            vec4 source = texture2D(uTex, vTex);
+            vec4 source = straight(uTex, vTex);
             if (vTex.x < uSplit) {
-                gl_FragColor = source;
+                gl_FragColor = premul(source);
                 return;
             }
             vec3 c = source.rgb * uGain;
@@ -387,19 +406,19 @@ internal object Shaders {
                     c += (1.0 - c) * -uVignette * 0.5 * f;
                 }
             }
-            gl_FragColor = vec4(clamp(c, 0.0, 1.0), source.a);
+            gl_FragColor = premul(vec4(clamp(c, 0.0, 1.0), source.a));
         }
     """
 
     /**
-     * One filter (#25) on a clip's picture (straight alpha, upright): it samples the input
+     * One filter (#25) on a clip's picture (premultiplied, upright): it samples the input
      * (plain, in mosaic blocks, with the colours split, or glitched), applies the CSS filter
      * functions as one colour matrix, blends an overlay (gradient or pattern) on top with
      * `uMode`, and mixes the result with the original (`uOriginal`, usually the same input) by
      * strength, inside the mask (#27) when the clip has one. `FilterRecipes` sets the uniforms;
      * positions in the overlay and the mask are in fractions of the picture, y down, as in CSS.
      */
-    const val FILTER = PRECISION + BLEND_FUNCTIONS + """
+    const val FILTER = PRECISION + ALPHA + BLEND_FUNCTIONS + """
         uniform sampler2D uTex;
         uniform sampler2D uOriginal;
         uniform int uMaskShape;
@@ -427,14 +446,14 @@ internal object Shaders {
         float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 
         vec4 split(vec2 uv, float d) {
-            vec4 c = texture2D(uTex, uv);
-            c.r = texture2D(uTex, uv - vec2(d, 0.0)).r;
-            c.b = texture2D(uTex, uv + vec2(d, 0.0)).b;
+            vec4 c = straight(uTex, uv);
+            c.r = straight(uTex, uv - vec2(d, 0.0)).r;
+            c.b = straight(uTex, uv + vec2(d, 0.0)).b;
             return c;
         }
 
         vec4 sampleInput(vec2 uv) {
-            if (uSampling == 1) return texture2D(uTex, (floor(uv / uBlock) + 0.5) * uBlock);
+            if (uSampling == 1) return straight(uTex, (floor(uv / uBlock) + 0.5) * uBlock);
             if (uSampling == 2) return split(uv, 0.006);
             if (uSampling == 3) {
                 // Some of 24 bands slide sideways with split colours, changing 8 times a second.
@@ -443,10 +462,10 @@ internal object Shaders {
                 float shift = hash(vec2(band, tick)) > 0.7
                     ? (hash(vec2(tick, band)) - 0.5) * 0.08 : 0.0;
                 vec2 p = vec2(uv.x + shift, uv.y);
-                return shift != 0.0 ? split(p, 0.01) : texture2D(uTex, p);
+                return shift != 0.0 ? split(p, 0.01) : straight(uTex, p);
             }
             if (uSampling == 4) return split(uv, -0.003);
-            return texture2D(uTex, uv);
+            return straight(uTex, uv);
         }
 
         vec4 premultiplied(vec4 c) { return vec4(c.rgb * c.a, c.a); }
@@ -543,7 +562,7 @@ internal object Shaders {
                 rgb = mix(rgb, clamp(blendColor(rgb, o.rgb), 0.0, 1.0), o.a);
             }
             float amount = uStrength * coverage(vec2(vTex.x, 1.0 - vTex.y));
-            gl_FragColor = vec4(mix(original.rgb, rgb, amount), mix(original.a, c.a, amount));
+            gl_FragColor = mix(original, premul(vec4(rgb, c.a)), amount);
         }
     """
 
@@ -572,9 +591,10 @@ internal object Shaders {
      * One of the 24 transitions (#26), numbered as `Transitions.all`: the outgoing clip (uA) and
      * the incoming one (uB), each drawn alone and placed, combined at `uProgress` (eased). It
      * works inside `uRegion` (left, bottom, width, height in texture coordinates; the whole frame
-     * in a project), so motion stays within it. Output is straight alpha, blended like a layer.
+     * in a project), so motion stays within it. It works on straight colours; its inputs and
+     * output are premultiplied, and the output is blended like a layer.
      */
-    const val TRANSITION = PRECISION + """
+    const val TRANSITION = PRECISION + ALPHA + """
         uniform sampler2D uA;
         uniform sampler2D uB;
         uniform float uProgress;
@@ -600,11 +620,9 @@ internal object Shaders {
         // d: where in the region, 0 to 1, y down. Outside it nothing is drawn.
         vec4 at(sampler2D tex, vec2 d) {
             if (d.x < 0.0 || d.x > 1.0 || d.y < 0.0 || d.y > 1.0) return vec4(0.0);
-            return texture2D(tex, uRegion.xy + vec2(d.x, 1.0 - d.y) * uRegion.zw);
+            return straight(tex, uRegion.xy + vec2(d.x, 1.0 - d.y) * uRegion.zw);
         }
 
-        vec4 premul(vec4 c) { return vec4(c.rgb * c.a, c.a); }
-        vec4 unpremul(vec4 p) { return p.a > 0.0 ? vec4(p.rgb / p.a, p.a) : vec4(0.0); }
         vec4 blend(vec4 x, vec4 y, float k) { return unpremul(mix(premul(x), premul(y), k)); }
         vec4 over(vec4 top, vec4 bottom) {
             return unpremul(premul(top) + premul(bottom) * (1.0 - top.a));
@@ -779,7 +797,7 @@ internal object Shaders {
                 float spread = p * 1.3 - 0.1;
                 c = blend(a, b, 1.0 - smoothstep(spread - 0.01, spread + 0.01, r));
             }
-            gl_FragColor = c;
+            gl_FragColor = premul(c);
         }
     """
 
@@ -788,15 +806,14 @@ internal object Shaders {
      * 256 × 256 confidences, top row first) says is a person, as `CutoutMath.alpha` works it out
      * line by line; or, with uKeyed, what is far enough from the key's chroma (uKey), as
      * `CutoutMath.keyAlpha` and `despill` do. Behind (uBehind): 0 lets the layers under the clip
-     * show (straight alpha), 1 puts the blurred background in uBlurred there, 2 the colour
-     * uColor.
+     * show, 1 puts the blurred background in uBlurred there, 2 the colour uColor.
      *
      * The blur behind (#238) is a blur of the background alone, so the person's own colours
-     * don't spread round their outline: 3 draws the picture weighted by how much of each pixel
-     * is not the person (premultiplied: `rgb × w, w` with w = 1 - alpha), the compositor blurs
-     * that, and 1 divides the blurred colour by the blurred weight.
+     * don't spread round their outline: 3 draws the premultiplied picture weighted by how much
+     * of each pixel is not the person (w = 1 - alpha), so empty pixels weigh nothing, the
+     * compositor blurs that, and 1 divides the blurred colour by the blurred weight.
      */
-    const val CUTOUT = PRECISION + """
+    const val CUTOUT = PRECISION + ALPHA + """
         uniform sampler2D uTex;
         uniform sampler2D uMask;
         uniform sampler2D uBlurred;
@@ -816,7 +833,7 @@ internal object Shaders {
         const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
         void main() {
-            vec4 picture = texture2D(uTex, vTex);
+            vec4 picture = straight(uTex, vTex);
             vec3 rgb = picture.rgb;
             float a;
             if (uKeyed == 1) {
@@ -839,9 +856,9 @@ internal object Shaders {
             }
             if (uBehind == 3) {
                 float w = 1.0 - a;
-                gl_FragColor = vec4(picture.rgb * w, w);
+                gl_FragColor = premul(picture) * w;
             } else if (uBehind == 0) {
-                gl_FragColor = vec4(rgb, picture.a * a);
+                gl_FragColor = premul(vec4(rgb, picture.a * a));
             } else if (uBehind == 1) {
                 // Where hardly any background is near (a hole in the mask well inside the
                 // person), the blurred weight is a few 8-bit levels and dividing by it would
@@ -849,9 +866,9 @@ internal object Shaders {
                 vec4 blurred = texture2D(uBlurred, vTex);
                 vec3 behind = min(blurred.rgb / max(blurred.a, 0.02), vec3(1.0));
                 behind = mix(rgb, behind, smoothstep(0.02, 0.08, blurred.a));
-                gl_FragColor = vec4(mix(behind, rgb, a), picture.a);
+                gl_FragColor = premul(vec4(mix(behind, rgb, a), picture.a));
             } else {
-                gl_FragColor = vec4(mix(uColor, rgb, a), picture.a);
+                gl_FragColor = premul(vec4(mix(uColor, rgb, a), picture.a));
             }
         }
     """
