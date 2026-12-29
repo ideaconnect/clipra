@@ -94,6 +94,8 @@ object CaptionRenderer {
                 x += wordWidth + space
             }
         }
+        // Until it is collected, a canvas keeps its bitmap's pixels, also once that is recycled.
+        canvas.setBitmap(null)
         return bitmap
     }
 
