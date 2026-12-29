@@ -39,6 +39,7 @@ import tech.idct.clipra.core.engine.media.SoundAnalyzer
 import tech.idct.clipra.core.engine.media.Stabilizer
 import tech.idct.clipra.core.engine.media.VoiceCleaner
 import tech.idct.clipra.core.engine.render.CompositionFactory
+import tech.idct.clipra.core.engine.render.LayerCompositor
 import tech.idct.clipra.core.engine.render.PauseGate
 import tech.idct.clipra.core.engine.render.ProjectRender
 import tech.idct.clipra.core.engine.render.RenderTimeline
@@ -50,6 +51,7 @@ import tech.idct.clipra.core.model.export.ExportSettings
 import tech.idct.clipra.core.model.export.SoundFormat
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -98,7 +100,8 @@ class ExportRenderer(
 
     /**
      * The rendered file, before it is published. [leftOutClips] are the clips it was made
-     * without, because their media couldn't be read (#212). A sound file (#523) is 0 × 0.
+     * without, because their media couldn't be read (#212), photos that turned out so only when
+     * they were to show included (#534). A sound file (#523) is 0 × 0.
      */
     data class Rendered(val file: File, val width: Int, val height: Int, val leftOutClips: Int = 0)
 
@@ -155,13 +158,21 @@ class ExportRenderer(
         // average of every sequence's, and the sound's are done long before the picture, so it
         // stood at half after seconds and crawled from there.
         val drawnUs = AtomicLong(0)
+        // A photo is read when it shows (#534), so one that is gone by then, or is no picture,
+        // leaves a hole. Videos report here as well, such as one whose picture starts late.
+        val photos = project.layers.flatMap { it.clips }
+            .filter { it.type == ClipType.Photo }.mapTo(HashSet()) { it.id }
+        val undrawn = ConcurrentHashMap.newKeySet<String>()
+        val listener = object : LayerCompositor.Listener {
+            override fun onFrameDrawn(presentationTimeUs: Long, drawTimeNs: Long) =
+                drawnUs.set(presentationTimeUs)
+
+            override fun onPictureMissing(clipId: String) {
+                if (clipId in photos) undrawn += clipId
+            }
+        }
         val composition = withContext(Dispatchers.IO) {
-            CompositionFactory.create(
-                context,
-                timeline,
-                gate = gate,
-                listener = { timeUs, _ -> drawnUs.set(timeUs) },
-            )
+            CompositionFactory.create(context, timeline, gate = gate, listener = listener)
         }
         val output = cacheFile(project, "mp4")
         val target = Target(
@@ -173,7 +184,7 @@ class ExportRenderer(
             muxers = InAppMp4Muxer.Factory(ExportMetadata()),
         )
         transform(composition, target, gate, timeline.durationUs, drawnUs::get, onProgress)
-        return Rendered(output, size.width, size.height, leftOut)
+        return Rendered(output, size.width, size.height, leftOut + undrawn.size)
     }
 
     /**

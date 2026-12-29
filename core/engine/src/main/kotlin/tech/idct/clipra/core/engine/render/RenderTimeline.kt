@@ -116,6 +116,19 @@ data class RenderLayer(
             }
         }
     }
+
+    /**
+     * The clips that come on screen after [timeUs], at most [aheadUs] later: at their start, or
+     * at the start of the transition that brings them in. None on a hidden layer.
+     */
+    fun comingUp(timeUs: Long, aheadUs: Long): List<RenderClip> {
+        if (hidden) return emptyList()
+        return clips.filter { clip ->
+            val joins = transitions.firstOrNull { it.toClipId == clip.clipId }
+            val showsUs = minOf(clip.startUs, joins?.startUs ?: clip.startUs)
+            showsUs > timeUs && showsUs <= timeUs + aheadUs
+        }
+    }
 }
 
 /** One thing a layer draws at a time ([RenderLayer.drawnAt]). */
@@ -284,14 +297,34 @@ sealed interface RenderSource {
         val hasAudio: Boolean = true,
     ) : RenderSource
 
-    /** A still picture: a photo, or a text card rendered to a bitmap. */
+    /** A still picture already in memory, such as the one the filter tiles show. */
     data class Image(val bitmap: Bitmap) : RenderSource
 
     /**
-     * A picture drawn when the compositor first needs it, such as one state of a caption (#45):
-     * only what is on screen takes memory.
+     * A picture made when the compositor first needs it: a photo or a text (#534), or one state
+     * of a caption (#45). Only what is on screen takes memory. [draw] gives null when there is
+     * no picture, as for a photo whose file can't be read.
      */
-    class Drawn(val draw: () -> Bitmap) : RenderSource
+    class Drawn(
+        /** Whether whoever made the picture keeps it to give it out again (the preview does). */
+        private val kept: Boolean = false,
+        /** Has the picture made in the background, ahead of its time; null where nothing is. */
+        val prepare: (() -> Unit)? = null,
+        private val draw: () -> Bitmap?,
+    ) : RenderSource {
+        /**
+         * What [block] makes of the picture, which is recycled after it unless it is kept; null
+         * when there is no picture.
+         */
+        fun <T : Any> use(block: (Bitmap) -> T): T? {
+            val bitmap = draw() ?: return null
+            try {
+                return block(bitmap)
+            } finally {
+                if (!kept) bitmap.recycle()
+            }
+        }
+    }
 
     /** Sound only (music, voiceover): no picture. */
     data class Audio(val path: String, val inPointUs: Long = 0) : RenderSource

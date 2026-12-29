@@ -131,7 +131,9 @@ class ColorGoldenTest {
             ),
         )
         val resolver = object : MediaResolver {
-            override fun source(asset: MediaAsset): String? = null
+            override fun source(asset: MediaAsset): String = asset.uri
+
+            override val keepsPictures = true
 
             override fun image(asset: MediaAsset): Bitmap = card
 

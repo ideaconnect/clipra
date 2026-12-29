@@ -70,8 +70,9 @@ class LayerCompositor(
         fun onFrameDrawn(presentationTimeUs: Long, drawTimeNs: Long)
 
         /**
-         * A video clip on screen drew nothing: its file has no picture yet at that time, or its
-         * decoder gave none.
+         * A clip on screen drew nothing: a video whose file has no picture yet at that time, or
+         * whose decoder gave none, at every such frame; or a photo that can't be read (#534), once
+         * for as long as it is on screen.
          */
         fun onPictureMissing(clipId: String) = Unit
     }
@@ -104,6 +105,17 @@ private class LayerCompositorProgram(
     private val frameCopies = HashMap<String, FrameCopy>()
     private val bitmapTextures = HashMap<String, Int>()
     private val drawnSizes = HashMap<String, Pair<Int, Int>>()
+
+    /** The clips on screen that turned out to have no picture, so that each is asked once. */
+    private val undrawn = HashSet<String>()
+
+    /** The layers with pictures to make ahead (#534): none in the export. */
+    private val preparing = timeline.layers.filter { layer ->
+        layer.clips.any { (it.source as? RenderSource.Drawn)?.prepare != null }
+    }
+
+    /** The clips coming up whose picture was asked to be made. */
+    private val prepared = HashSet<String>()
 
     private val frameDrawer = VideoFrameDrawer()
     private val bitmapProgram = GlProgram(Shaders.VERTEX, Shaders.CLIP_2D)
@@ -197,6 +209,7 @@ private class LayerCompositorProgram(
             }
         }
         releaseInactive(active)
+        prepareComing(presentationTimeUs)
         effectTargets.keys.filter { it !in effectSizesUsed }.forEach { size ->
             effectTargets.remove(size)?.forEach { it.delete() }
         }
@@ -1155,13 +1168,23 @@ private class LayerCompositorProgram(
         return ClipFrame(texture, flipY, bitmap.width, bitmap.height)
     }
 
-    /** Draws the picture once, when it first shows, and keeps only its texture. */
-    private fun drawnFrame(clip: RenderClip, source: RenderSource.Drawn): ClipFrame {
+    /**
+     * Draws the picture once, when it first shows, and keeps only its texture. Null when there is
+     * no picture: that is found out once too, not at every frame.
+     */
+    private fun drawnFrame(clip: RenderClip, source: RenderSource.Drawn): ClipFrame? {
+        if (clip.id in undrawn) return null
         if (clip.id !in bitmapTextures) {
-            val bitmap = source.draw()
-            bitmapTextures[clip.id] = upload(bitmap)
-            drawnSizes[clip.id] = bitmap.width to bitmap.height
-            bitmap.recycle()
+            val size = source.use { bitmap ->
+                bitmapTextures[clip.id] = upload(bitmap)
+                bitmap.width to bitmap.height
+            }
+            if (size == null) {
+                undrawn += clip.id
+                listener?.onPictureMissing(clip.id)
+                return null
+            }
+            drawnSizes[clip.id] = size
         }
         val (width, height) = drawnSizes.getValue(clip.id)
         return ClipFrame(bitmapTextures.getValue(clip.id), flipY, width, height)
@@ -1172,7 +1195,21 @@ private class LayerCompositorProgram(
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
     }
 
+    /**
+     * Has the pictures that come up within [AHEAD_US] of [timeUs] made in the background (#534),
+     * each once: decoded only when it shows, a photo holds its first frame up.
+     */
+    private fun prepareComing(timeUs: Long) {
+        val coming = preparing.flatMap { it.comingUp(timeUs, AHEAD_US) }
+        prepared.retainAll(coming.mapTo(HashSet()) { it.id })
+        for (clip in coming) {
+            val prepare = (clip.source as? RenderSource.Drawn)?.prepare ?: continue
+            if (prepared.add(clip.id)) prepare()
+        }
+    }
+
     private fun releaseInactive(active: Set<String>) {
+        undrawn.retainAll(active)
         maskTextures.keys.filter { it !in active }.forEach {
             maskTextures.remove(it)?.let { texture -> GlUtil.deleteTexture(texture.id) }
         }
@@ -1272,5 +1309,8 @@ private class LayerCompositorProgram(
          * drawn back up: as smooth, at a sixteenth of the work (`FILL_SCALE`).
          */
         const val FILL_SCALE = 4
+
+        /** How long before it shows a photo is made ready in the preview (#534). */
+        const val AHEAD_US = 1_000_000L
     }
 }

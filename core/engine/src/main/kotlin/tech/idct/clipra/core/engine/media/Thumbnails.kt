@@ -182,7 +182,11 @@ object Thumbnails {
 
             ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(-90f)
         }
-        return Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+        val turned =
+            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+        // As large as the photo, and the garbage collector may take long to come for it (#534).
+        if (turned !== decoded) decoded.recycle()
+        return turned
     }
 
     /**
