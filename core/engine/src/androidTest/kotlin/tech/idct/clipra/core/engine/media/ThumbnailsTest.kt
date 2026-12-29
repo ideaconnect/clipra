@@ -3,6 +3,7 @@ package tech.idct.clipra.core.engine.media
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.ColorSpace
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -22,10 +23,10 @@ import java.io.File
 import kotlin.math.abs
 
 /**
- * Stills of media: none for a photo or video that can't be read, and an HDR video's drawn by the
- * compositor (#436, ADR 0009, point 5) at the size and the moment the system's retriever would
- * give. `HdrVideoTest` holds their colours; `scripts/goldens/hdr_times.py` made the clips, each
- * frame one grey, far from its neighbours'.
+ * Stills of media: none for a photo or video that can't be read, a Display P3 photo's in sRGB
+ * (#532), and an HDR video's drawn by the compositor (#436, ADR 0009, point 5) at the size and
+ * the moment the system's retriever would give. `HdrVideoTest` holds their colours;
+ * `scripts/goldens/hdr_times.py` made the clips, each frame one grey, far from its neighbours'.
  */
 @RunWith(AndroidJUnit4::class)
 class ThumbnailsTest {
@@ -50,6 +51,25 @@ class ThumbnailsTest {
         assertNull(Thumbnails.decodePhoto(context, gone, 320))
         assertNull(Thumbnails.still(context, asset, cache, 0, 320))
         assertNull(Thumbnails.thumbnail(context, asset, cache))
+    }
+
+    /**
+     * A photo as iPhones save it, HEIC in Display P3, comes in sRGB (#532). Android 17 only
+     * labels it so when it is asked to convert it. `scripts/goldens/p3_photo.py` made it; the two
+     * patches read here hold sRGB's own red and green.
+     */
+    @Test
+    fun aDisplayP3HeicComesInSrgb() {
+        val file = File(root, "p3.heic")
+        instrumentation.context.assets.open("golden/photos/p3.heic").use { input ->
+            file.outputStream().use { input.copyTo(it) }
+        }
+
+        val photo = Thumbnails.decodePhoto(context, Uri.fromFile(file), 640)!!
+
+        assertEquals(ColorSpace.get(ColorSpace.Named.SRGB), photo.colorSpace)
+        assertColour(Color.RED, photo.getPixel(240, 80))
+        assertColour(Color.GREEN, photo.getPixel(400, 80))
     }
 
     /** The picture starts 0.4 s after the sound; before it the compositor draws black. */
@@ -155,6 +175,13 @@ class ThumbnailsTest {
     /** The grey of [asset]'s frame at [timeUs], as the Cutout board reads it. */
     private suspend fun greyAt(asset: MediaAsset, timeUs: Long): Int =
         grey(Thumbnails.still(context, asset, cache, timeUs, 64, exact = true)!!)
+
+    private fun assertColour(expected: Int, actual: Int) {
+        val message = "${Integer.toHexString(actual)} for ${Integer.toHexString(expected)}"
+        assertEquals(message, Color.red(expected).toFloat(), Color.red(actual).toFloat(), 8f)
+        assertEquals(message, Color.green(expected).toFloat(), Color.green(actual).toFloat(), 8f)
+        assertEquals(message, Color.blue(expected).toFloat(), Color.blue(actual).toFloat(), 8f)
+    }
 
     private fun assertGrey(expected: Int, picture: Bitmap) =
         assertEquals(expected.toDouble(), grey(picture).toDouble(), 3.0)

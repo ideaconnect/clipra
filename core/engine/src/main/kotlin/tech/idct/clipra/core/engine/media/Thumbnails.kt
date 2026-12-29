@@ -3,6 +3,8 @@ package tech.idct.clipra.core.engine.media
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorSpace
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
@@ -132,9 +134,9 @@ object Thumbnails {
     }
 
     /**
-     * A photo decoded no larger than [maxSide] on its long side, keeping memory small, and turned
-     * upright by its EXIF orientation, as galleries show it. Null when it can't be read, as a
-     * photo deleted from the gallery or no longer shared with Clipra.
+     * A photo decoded no larger than [maxSide] on its long side, keeping memory small, in 8-bit
+     * sRGB ([inSrgb]) and turned upright by its EXIF orientation, as galleries show it. Null when
+     * it can't be read, as a photo deleted from the gallery or no longer shared with Clipra.
      */
     fun decodePhoto(context: Context, uri: Uri, maxSide: Int): Bitmap? = try {
         readPhoto(context, uri, maxSide)
@@ -155,7 +157,7 @@ object Thumbnails {
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
         val decoded = context.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, options)
-        } ?: return null
+        }?.let(::inSrgb) ?: return null
         val orientation = exifOrientation(context, uri)
         if (orientation <= ExifInterface.ORIENTATION_NORMAL) return decoded
         val matrix = Matrix()
@@ -185,6 +187,32 @@ object Thumbnails {
         // As large as the photo, and the garbage collector may take long to come for it (#534).
         if (turned !== decoded) decoded.recycle()
         return turned
+    }
+
+    /**
+     * [photo] in 8-bit sRGB, as the compositor takes every picture to be: it hands a bitmap's
+     * numbers to GL as they are. Colours outside sRGB are clipped to it. [photo] is recycled when
+     * a new bitmap takes its place.
+     *
+     * Not `inPreferredColorSpace`: Android 17 only labels a HEIC or AVIF photo sRGB with it and
+     * leaves its numbers alone (#532), and a 16-bit photo keeps its colours outside sRGB.
+     */
+    private fun inSrgb(photo: Bitmap): Bitmap {
+        val srgb = ColorSpace.get(ColorSpace.Named.SRGB)
+        if (photo.config == Bitmap.Config.ARGB_8888 && photo.colorSpace == srgb) return photo
+        val converted = Bitmap.createBitmap(
+            photo.width,
+            photo.height,
+            Bitmap.Config.ARGB_8888,
+            photo.hasAlpha(),
+            srgb,
+        )
+        val canvas = Canvas(converted)
+        canvas.drawBitmap(photo, 0f, 0f, null)
+        // Until it is collected, a canvas keeps its bitmap's pixels, also once that is recycled.
+        canvas.setBitmap(null)
+        photo.recycle()
+        return converted
     }
 
     /** The EXIF orientation of a photo, or [ExifInterface.ORIENTATION_UNDEFINED]. */
