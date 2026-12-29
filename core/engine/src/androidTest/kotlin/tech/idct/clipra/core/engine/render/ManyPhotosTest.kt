@@ -27,6 +27,7 @@ import tech.idct.clipra.core.engine.export.ExportRenderer
 import tech.idct.clipra.core.engine.media.MediaCache
 import tech.idct.clipra.core.engine.media.MediaInspector
 import tech.idct.clipra.core.engine.media.ProjectMediaResolver
+import tech.idct.clipra.core.engine.media.Thumbnails
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Layer
@@ -66,18 +67,9 @@ class ManyPhotosTest {
         dir.deleteRecursively()
     }
 
-    /**
-     * Photos taken upright: the file lies on its side, and its EXIF orientation says to turn it.
-     * Turning makes a second bitmap, and the first one has to go as well.
-     */
     @Test
     fun aFrameOfEachOfSixtyTurnedPhotosTakesTheMemoryOfOne() {
-        val file = photo(WIDTH, HEIGHT)
-        ExifInterface(file.path).apply {
-            val turned = ExifInterface.ORIENTATION_ROTATE_90.toString()
-            setAttribute(ExifInterface.TAG_ORIENTATION, turned)
-            saveAttributes()
-        }
+        val file = turnedPhoto()
         val media = ProjectMediaResolver(context, cache, forExport = true, maxImageSide = 3840)
         val project = project(List(60) { asset("$it", file) }, 1_000_000)
         val timeline = ProjectRender.timeline(project, media, 2160, 3840)
@@ -92,6 +84,22 @@ class ManyPhotosTest {
             assertEquals("right at $timeUs", Color.RED, colourAt(1620, 1920))
         }
         Log.i(TAG, "a frame of each of 60 turned photos: at most ${most / MB} MB more")
+    }
+
+    /**
+     * Turning a photo makes a second bitmap, and the first one has to go at once. Left to the
+     * garbage collector, how many of them pile up depends on when it runs: 1 to 10 of 60.
+     */
+    @Test
+    fun aTurnedPhotoLeavesOnlyTheTurnedBitmap() {
+        val uri = Uri.fromFile(turnedPhoto())
+        val base = nativeHeap()
+        val turned = Thumbnails.decodePhoto(context, uri, maxSide = WIDTH)!!
+        val more = Debug.getNativeHeapAllocatedSize() - base
+        assertEquals(HEIGHT to WIDTH, turned.width to turned.height)
+        val size = turned.allocationByteCount
+        turned.recycle()
+        assertTrue("$more bytes more for a bitmap of $size", more < size * 3L / 2)
     }
 
     @Test
@@ -219,6 +227,15 @@ class ManyPhotosTest {
         return File(dir, "photo.jpg").also { file ->
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
             bitmap.recycle()
+        }
+    }
+
+    /** A photo taken upright: the file lies on its side, and its EXIF orientation says to turn it. */
+    private fun turnedPhoto() = photo(WIDTH, HEIGHT).also { file ->
+        ExifInterface(file.path).apply {
+            val turned = ExifInterface.ORIENTATION_ROTATE_90.toString()
+            setAttribute(ExifInterface.TAG_ORIENTATION, turned)
+            saveAttributes()
         }
     }
 
