@@ -40,7 +40,10 @@ object TextRenderer {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         if (card) canvas.drawColor((spec.background ?: DEFAULT_CARD).toInt())
-        if (spec.text.isBlank()) return bitmap
+        if (spec.text.isBlank()) {
+            canvas.setBitmap(null)
+            return bitmap
+        }
         val paint = paint(context, spec, height)
         val wrap = wrapWidth(width)
         val layout = layout(spec, paint, wrap)
@@ -57,6 +60,8 @@ object TextRenderer {
                 effect::draw,
             ).draw(canvas, motion)
         }
+        // Until it is collected, a canvas keeps its bitmap's pixels, also once that is recycled.
+        canvas.setBitmap(null)
         return bitmap
     }
 
