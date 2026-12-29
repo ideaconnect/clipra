@@ -25,6 +25,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import tech.idct.clipra.core.engine.export.ExportRenderer
 import tech.idct.clipra.core.engine.media.MediaCache
+import tech.idct.clipra.core.engine.media.MediaInspector
 import tech.idct.clipra.core.engine.media.ProjectMediaResolver
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
@@ -49,7 +50,8 @@ import kotlin.concurrent.thread
 @OptIn(UnstableApi::class)
 @RunWith(AndroidJUnit4::class)
 class ManyPhotosTest {
-    private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context: Context = instrumentation.targetContext
     private val dir = File(context.cacheDir, "many-photos")
     private val cache = MediaCache(File(dir, "cache"))
 
@@ -119,11 +121,26 @@ class ManyPhotosTest {
         assertTrue(rendered.file.delete())
     }
 
-    /** It opens, so the check before the export finds nothing missing. */
+    /**
+     * The photo opens, so the check before the export finds nothing missing. The video after the
+     * photos has no picture for its first 0.4 s, which doesn't make it one that is left out.
+     */
     @Test
-    fun theExportCountsAPhotoThatIsNoPicture() = runBlocking {
+    fun theExportCountsAPhotoThatIsNoPictureAndNoVideoThatStartsLate() = runBlocking {
+        val file = File(dir, "late.mp4")
+        instrumentation.context.assets.open("golden/edits/late-picture-silent.mp4").use { input ->
+            file.outputStream().use { input.copyTo(it) }
+        }
+        val late = MediaInspector.inspect(context, Uri.fromFile(file))
+        val source = MediaRef(late.id, 0, 1_000_000)
+        val clip = Clip("clip-late", ClipType.Video, 1_500_000, 1_000_000, source)
+        val photos = withABrokenOne()
+        val project = photos.copy(
+            media = photos.media + late,
+            layers = photos.layers + Layer("L2", clips = listOf(clip)),
+        )
         val rendered = ExportRenderer(context, cache)
-            .render(withABrokenOne(), ExportSettings(resolution = Resolution.HD), PauseGate()) {}
+            .render(project, ExportSettings(resolution = Resolution.HD), PauseGate()) {}
         assertEquals(1, rendered.leftOutClips)
         assertTrue(rendered.file.delete())
     }
