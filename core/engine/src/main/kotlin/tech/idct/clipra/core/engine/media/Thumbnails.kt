@@ -207,7 +207,10 @@ object Thumbnails {
             photo.hasAlpha(),
             srgb,
         )
-        Canvas(converted).drawBitmap(photo, 0f, 0f, null)
+        val canvas = Canvas(converted)
+        canvas.drawBitmap(photo, 0f, 0f, null)
+        // Until it is collected, a canvas keeps its bitmap's pixels, also once that is recycled.
+        canvas.setBitmap(null)
         photo.recycle()
         return converted
     }
