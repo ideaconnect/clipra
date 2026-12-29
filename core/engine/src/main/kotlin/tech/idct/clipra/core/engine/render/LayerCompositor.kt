@@ -390,7 +390,7 @@ private class LayerCompositorProgram(
         GlUtil.focusFramebufferUsingCurrentContext(target.fbo, target.width, target.height)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFuncSeparate(
-            GLES20.GL_SRC_ALPHA,
+            GLES20.GL_ONE,
             GLES20.GL_ONE_MINUS_SRC_ALPHA,
             GLES20.GL_ONE,
             GLES20.GL_ONE_MINUS_SRC_ALPHA,
@@ -412,15 +412,19 @@ private class LayerCompositorProgram(
         GLES20.glDisable(GLES20.GL_BLEND)
     }
 
-    /** Draws [prepared] alone into [target], over transparency. */
-    private fun drawAlone(target: Target, prepared: Prepared?) {
+    /** Draws [prepared] alone into [target], over transparency, at [opacity]. */
+    private fun drawAlone(
+        target: Target,
+        prepared: Prepared?,
+        opacity: Float = prepared?.opacity ?: 0f,
+    ) {
         GlUtil.focusFramebufferUsingCurrentContext(target.fbo, target.width, target.height)
         GLES20.glDisable(GLES20.GL_BLEND)
         GLES20.glClearColor(0f, 0f, 0f, 0f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         if (prepared == null) return
         inCell(prepared.cell) {
-            drawSource(prepared.frame, prepared.opacity, prepared.position, prepared.unit)
+            drawSource(prepared.frame, opacity, prepared.position, prepared.unit)
         }
     }
 
@@ -449,7 +453,7 @@ private class LayerCompositorProgram(
             GlUtil.focusFramebufferUsingCurrentContext(target.fbo, target.width, target.height)
             GLES20.glEnable(GLES20.GL_BLEND)
             GLES20.glBlendFuncSeparate(
-                GLES20.GL_SRC_ALPHA,
+                GLES20.GL_ONE,
                 GLES20.GL_ONE_MINUS_SRC_ALPHA,
                 GLES20.GL_ONE,
                 GLES20.GL_ONE_MINUS_SRC_ALPHA,
@@ -461,8 +465,9 @@ private class LayerCompositorProgram(
             return
         }
         // Other modes read the canvas: draw the clip alone, then blend it into the other canvas.
-        drawAlone(clipTarget!!, prepared)
-        blendLayer(clip.blend)
+        // At full opacity: multiplied in now, a faded clip would lose precision in 8 bits.
+        drawAlone(clipTarget!!, prepared, opacity = 1f)
+        blendLayer(clip.blend, prepared.opacity)
     }
 
     /**
@@ -496,7 +501,7 @@ private class LayerCompositorProgram(
         GlUtil.focusFramebufferUsingCurrentContext(below.fbo, below.width, below.height)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFuncSeparate(
-            GLES20.GL_SRC_ALPHA,
+            GLES20.GL_ONE,
             GLES20.GL_ONE_MINUS_SRC_ALPHA,
             GLES20.GL_ONE,
             GLES20.GL_ONE_MINUS_SRC_ALPHA,
@@ -543,11 +548,12 @@ private class LayerCompositorProgram(
         transitionProgram.setFloatUniform("uAspect", aspect)
         transitionProgram.setFloatUniform("uTime", timeUs / 1_000_000f)
         drawQuad(transitionProgram, FULL_FRAME, FULL_UNIT, identity)
-        blendLayer(if (progress < 0.5f) from.blend else to.blend)
+        // Each side has its own opacity in it already.
+        blendLayer(if (progress < 0.5f) from.blend else to.blend, opacity = 1f)
     }
 
-    /** Blends the clip layer (straight alpha) into the other canvas with [mode]. */
-    private fun blendLayer(mode: BlendMode) {
+    /** Blends the clip layer into the other canvas with [mode] at [opacity]. */
+    private fun blendLayer(mode: BlendMode, opacity: Float) {
         val clipLayer = clipTarget!!
         val source = canvas[current]!!
         current = 1 - current
@@ -561,6 +567,7 @@ private class LayerCompositorProgram(
         blendProgram.setSamplerTexIdUniform("uDst", source.texture, 0)
         blendProgram.setSamplerTexIdUniform("uSrc", clipLayer.texture, 1)
         blendProgram.setIntUniform("uMode", Shaders.blendIndex(mode))
+        blendProgram.setFloatUniform("uOpacity", opacity)
         drawQuad(blendProgram, FULL_FRAME, FULL_UNIT, identity)
     }
 
