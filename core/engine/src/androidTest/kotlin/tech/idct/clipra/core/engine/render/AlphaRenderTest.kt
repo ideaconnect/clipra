@@ -80,14 +80,14 @@ class AlphaRenderTest {
                     "$name on $where",
                     canvas(background, picture),
                     frame(clip(picture), background = background),
-                    levels = 3,
+                    levels = SOFT_PICTURE_LEVELS,
                 )
             }
             row(
                 "glow at half opacity on $where",
                 canvas(background, glow, Paint().apply { alpha = 128 }),
                 frame(clip(glow).copy(opacity = 0.5f), background = background),
-                levels = 3,
+                levels = SOFT_PICTURE_LEVELS,
             )
         }
         assertAllRows()
@@ -243,13 +243,13 @@ class AlphaRenderTest {
                     clip(glow).copy(effects = listOf(Effect("matte", 1f))),
                     background = background,
                 ),
-                levels = 6,
+                levels = FILTER_BLEND_LEVELS,
             )
             row(
                 "glow with Hard light on $where",
                 canvas(background, glow, Paint().apply { blendMode = CanvasBlendMode.HARD_LIGHT }),
                 frame(clip(glow).copy(blend = BlendMode.HardLight), background = background),
-                levels = 6,
+                levels = FILTER_BLEND_LEVELS,
             )
             val dissolve = joined(glow, neon, "dissolve", background)
             for (progress in PROGRESS) {
@@ -268,10 +268,64 @@ class AlphaRenderTest {
                     "dissolve at $progress on $where",
                     canvas(background, both),
                     Offscreen.render(context, dissolve, at(progress)),
-                    levels = 6,
+                    levels = FILTER_BLEND_LEVELS,
                 )
             }
         }
+        assertAllRows()
+    }
+
+    @Test
+    fun everyFilterLeavesTheAlphaOfASeeThroughPhoto() {
+        val seeThrough = solid(SEE_THROUGH_WHITE)
+        for (type in FilterRecipes.types) {
+            val filter = listOf(Effect(type, 1f))
+            val opaque = frame(
+                clip(solid(Color.WHITE)).copy(effects = filter),
+                background = Color.BLACK,
+            )
+            row(
+                type,
+                canvas(Color.BLACK, opaque, Paint().apply { alpha = 128 }),
+                frame(clip(seeThrough).copy(effects = filter), background = Color.BLACK),
+                levels = 3,
+            )
+        }
+        assertAllRows()
+    }
+
+    @Test
+    fun whatIsBehindACutOutLeavesTheAlphaOfASeeThroughPhoto() {
+        val seeThrough = clip(solid(SEE_THROUGH_WHITE))
+        for (behind in listOf(Behind.Color, Behind.Blur)) {
+            val cutout = Cutout(behind, color = TextColors.WHITE, key = ChromaKey())
+            row(
+                "behind: $behind",
+                solid(HALF_GREY),
+                frame(
+                    seeThrough.copy(cutout = RenderCutout(cutout, null)),
+                    background = Color.BLACK,
+                ),
+                levels = 1,
+            )
+        }
+        assertAllRows()
+    }
+
+    @Test
+    fun fadedClipsStayFadedInATransition() {
+        val white = solid(Color.WHITE)
+        val whole = joined(white, white, "wipe-left", Color.BLACK)
+        val layer = whole.layers.single()
+        val faded = whole.copy(
+            layers = listOf(layer.copy(clips = layer.clips.map { it.copy(opacity = 0.5f) })),
+        )
+        row(
+            "faded",
+            solid(HALF_GREY),
+            Offscreen.render(context, faded, at(0.5f)),
+            levels = 1,
+        )
         assertAllRows()
     }
 
@@ -400,5 +454,20 @@ class AlphaRenderTest {
         const val TRANSITION_US = 800_000L
         val PROGRESS = listOf(0.25f, 0.5f, 0.75f)
         val BACKGROUNDS = listOf("white" to Color.WHITE, "black" to Color.BLACK)
+
+        /** White at alpha 128, and how it looks over black. */
+        val SEE_THROUGH_WHITE = Color.argb(128, 255, 255, 255)
+        val HALF_GREY = Color.rgb(128, 128, 128)
+
+        // The linear filter takes a little of the neighbouring pixel at every read, also where
+        // a picture is drawn 1:1. That is 1 level per read on the emulators and up to about 3 on
+        // a Galaxy S9, which is 6 and 10 off there in the two tests that use these limits. Each
+        // limit is about 1.7 times the S9's worst.
+
+        /** For [softPicturesLandAsCanvasDrawsThem]. */
+        const val SOFT_PICTURE_LEVELS = 10
+
+        /** For [filtersBlendModesAndDissolvesComeOutAsCanvasDrawsThem]. */
+        const val FILTER_BLEND_LEVELS = 17
     }
 }
