@@ -2,6 +2,7 @@ package tech.idct.clipra.core.engine.render
 
 import android.graphics.Bitmap
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tech.idct.clipra.core.model.BlendMode
@@ -119,14 +120,15 @@ class ProjectRenderTest {
         assertEquals(BlendMode.Screen, timeline.layers[1].clips.single().blend)
         assertEquals(
             RenderSource.Audio("/proxies/m.mp4", 0),
-            timeline.layers[2].clips.single().source,
+            timeline.layers[2].clips.single { it.id == "music" }.source,
         )
     }
 
     @Test
-    fun missingMediaAndClipsWithoutPicturesYetAreLeftOut() {
+    fun missingMediaIsLeftOutAndATextWithoutAPictureDrawsNothing() {
         assertTrue(timeline.layers[0].clips.none { it.id == "lost" })
-        assertTrue(timeline.layers[2].clips.none { it.id == "title" })
+        val title = timeline.layers[2].clips.single { it.id == "title" }
+        assertNull((title.source as RenderSource.Drawn).use { it.width })
     }
 
     @Test

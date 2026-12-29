@@ -49,7 +49,7 @@ class MosaicGoldenTest {
             project = AddToMosaic(clip, "L${i + 2}").apply(project)
         }
         val resolver = object : MediaResolver {
-            override fun source(asset: MediaAsset): String? = null
+            override fun source(asset: MediaAsset): String = asset.uri
 
             override fun image(asset: MediaAsset): Bitmap =
                 solid(colours[asset.id.removePrefix("m").toInt()], 320, 240)

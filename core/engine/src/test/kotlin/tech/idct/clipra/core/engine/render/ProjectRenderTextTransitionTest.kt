@@ -38,13 +38,18 @@ class ProjectRenderTextTransitionTest {
     /** The motion of the last animating text drawn. */
     private var drawnMotion: Animations.TextMotion? = null
 
+    /** Whether the whole, still text was drawn. */
+    private var drawnStill = false
+
     private val resolver = object : MediaResolver {
-        override fun source(asset: MediaAsset): String? = null
+        override fun source(asset: MediaAsset): String = asset.uri
 
         override fun image(asset: MediaAsset): Bitmap = picture()
 
-        override fun text(spec: TextSpec, card: Boolean, width: Int, height: Int): Bitmap =
-            picture()
+        override fun text(spec: TextSpec, card: Boolean, width: Int, height: Int): Bitmap {
+            drawnStill = true
+            return picture()
+        }
 
         override fun animatedText(
             spec: TextSpec,
@@ -207,19 +212,14 @@ class ProjectRenderTextTransitionTest {
     }
 
     /** The moment of its animation [side] draws its text at; null for the whole, still text. */
-    private fun motionDrawn(side: RenderClip): Animations.TextMotion? =
-        when (val source = side.source) {
-            is RenderSource.Drawn -> {
-                drawnMotion = null
-                source.draw()
-                checkNotNull(drawnMotion)
-            }
-
-            else -> {
-                assertTrue(source is RenderSource.Image)
-                null
-            }
-        }
+    private fun motionDrawn(side: RenderClip): Animations.TextMotion? {
+        drawnMotion = null
+        drawnStill = false
+        checkNotNull((side.source as RenderSource.Drawn).use { it.width })
+        // The one or the other, never both or neither.
+        assertEquals(drawnMotion == null, drawnStill)
+        return drawnMotion
+    }
 
     private fun timeline(project: Project) = ProjectRender.timeline(project, resolver)
 

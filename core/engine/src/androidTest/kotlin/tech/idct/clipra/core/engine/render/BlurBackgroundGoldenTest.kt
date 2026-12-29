@@ -68,7 +68,10 @@ class BlurBackgroundGoldenTest {
         private val picture: (MediaAsset) -> Bitmap,
         private val video: String? = null,
     ) : MediaResolver {
-        override fun source(asset: MediaAsset): String? = video
+        override fun source(asset: MediaAsset): String? =
+            if (asset.kind == MediaKind.Photo) asset.uri else video
+
+        override val keepsPictures = true
 
         override fun image(asset: MediaAsset): Bitmap = picture(asset)
 

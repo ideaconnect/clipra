@@ -96,13 +96,13 @@ class ProjectRenderBlurTest {
     fun onlyVideosAndPhotosFill() {
         val timeline = ProjectRender.timeline(project(Background.Blur), resolver)
         val clips = timeline.layers.flatMap { it.clips }.associateBy { it.id }
-        // Every clip is there, the pictures with their bitmaps.
+        // Every clip is there.
         assertEquals(
             setOf("video", "photo", "card", "text", "caption", "fx", "music"),
             clips.keys,
         )
-        assertTrue(clips.getValue("card").source is RenderSource.Image)
-        assertTrue(clips.getValue("text").source is RenderSource.Image)
+        assertTrue(clips.getValue("card").source is RenderSource.Drawn)
+        assertTrue(clips.getValue("text").source is RenderSource.Drawn)
         assertEquals(
             mapOf(
                 "video" to true,
