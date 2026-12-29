@@ -2,8 +2,10 @@ package tech.idct.clipra.core.engine.render
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorSpace
 import android.graphics.Paint
 import android.media.ExifInterface
 import android.net.Uri
@@ -19,6 +21,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -55,6 +58,8 @@ class ManyPhotosTest {
     private val context: Context = instrumentation.targetContext
     private val dir = File(context.cacheDir, "many-photos")
     private val cache = MediaCache(File(dir, "cache"))
+    private val srgb = ColorSpace.get(ColorSpace.Named.SRGB)
+    private val p3 = ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
 
     @Before
     fun setUp() {
@@ -101,6 +106,20 @@ class ManyPhotosTest {
         turned.recycle()
         assertTrue("$more bytes more for a bitmap of $size", more < size * 3L / 2)
     }
+
+    /**
+     * A Display P3 photo is drawn into an sRGB bitmap (#532). The decoded one has to go at once,
+     * and the drawn one as soon as the caller recycles it, which frees nothing while the canvas
+     * that drew it still holds its pixels.
+     */
+    @Test
+    fun anUprightDisplayP3PhotoLeavesOnlyItsSrgbBitmap() =
+        assertLeavesOnlyItsBitmap(photo(WIDTH, HEIGHT, p3), WIDTH to HEIGHT)
+
+    /** Turned, the drawn bitmap is replaced by the turned one, and goes at once as well. */
+    @Test
+    fun aTurnedDisplayP3PhotoLeavesOnlyItsSrgbBitmap() =
+        assertLeavesOnlyItsBitmap(turnedPhoto(p3), HEIGHT to WIDTH)
 
     @Test
     fun sixtyPhotosExportIn4K() = runBlocking {
@@ -217,9 +236,25 @@ class ManyPhotosTest {
         return project(assets, 500_000)
     }
 
-    /** A JPEG, red in its upper half and blue in its lower one. */
-    private fun photo(width: Int, height: Int): File {
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    /** Decodes [file] and recycles the bitmap, as a caller does: only it takes memory, then none. */
+    private fun assertLeavesOnlyItsBitmap(file: File, expected: Pair<Int, Int>) {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        assertNotEquals(srgb, bounds.outColorSpace)
+        val base = nativeHeap()
+        val photo = Thumbnails.decodePhoto(context, Uri.fromFile(file), maxSide = WIDTH)!!
+        val more = Debug.getNativeHeapAllocatedSize() - base
+        assertEquals(expected, photo.width to photo.height)
+        val size = photo.allocationByteCount
+        assertTrue("$more bytes more for a bitmap of $size", more < size * 3L / 2)
+        photo.recycle()
+        val left = Debug.getNativeHeapAllocatedSize() - base
+        assertTrue("$left bytes left of a bitmap of $size", left < size / 2)
+    }
+
+    /** A JPEG in [space], red in its upper half and blue in its lower one. */
+    private fun photo(width: Int, height: Int, space: ColorSpace = srgb): File {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888, true, space)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.BLUE)
         val red = Paint().apply { color = Color.RED }
@@ -231,7 +266,7 @@ class ManyPhotosTest {
     }
 
     /** A photo taken upright: the file lies on its side, and its EXIF orientation says to turn it. */
-    private fun turnedPhoto() = photo(WIDTH, HEIGHT).also { file ->
+    private fun turnedPhoto(space: ColorSpace = srgb) = photo(WIDTH, HEIGHT, space).also { file ->
         ExifInterface(file.path).apply {
             val turned = ExifInterface.ORIENTATION_ROTATE_90.toString()
             setAttribute(ExifInterface.TAG_ORIENTATION, turned)
