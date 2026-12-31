@@ -1,6 +1,7 @@
 package tech.idct.clipra.core.engine.media
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -17,10 +18,13 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowMediaMetadataRetriever
+import org.robolectric.shadows.util.DataSource
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.SharedCopies
 import java.io.File
 import java.io.IOException
+import java.util.Base64
 
 /**
  * Media shared by other apps (#338). A share's grant ends with the activity that got it, and no
@@ -180,6 +184,51 @@ class MediaImporterTest {
         assertEquals("{}", document.readText())
     }
 
+    /** A clip is as long as its media, so one of a file without a length never plays (#545). */
+    @Test
+    fun aVideoOrSoundWithoutALengthIsRefusedAndNotCopied() {
+        var id = 0
+        for (mime in listOf("video/webm", "audio/webm")) {
+            for (durationMs in listOf("0", null)) {
+                for (lasting in listOf(false, true)) {
+                    val bytes = sound(seed = 8)
+                    val uri = share("${++id}", "recorded.webm", bytes, mime, durationMs)
+
+                    assertThrows("$mime, $durationMs, $lasting", IOException::class.java) {
+                        runBlocking { importer(lasting).importShared(uri) }
+                    }
+                    assertFalse(copies.folder.exists())
+                }
+            }
+        }
+    }
+
+    /** A sound may be very short, and a photo has no length of its own. */
+    @Test
+    fun aVeryShortSoundAndAnAnimatedPhotoAreImported() = runBlocking {
+        val importer = importer(lasting = true)
+        val gif = Base64.getDecoder().decode(
+            "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+        )
+
+        val blip = importer.importShared(share("1", "blip.mp3", sound(seed = 9), durationMs = "20"))
+        val photo = importer.importShared(share("2", "wave.gif", gif, "image/gif", null))
+
+        assertEquals(20_000L, blip.durationUs)
+        assertEquals(MediaKind.Photo, photo.kind)
+    }
+
+    /** A voiceover keeps its own rule for the shortest length (#41). */
+    @Test
+    fun aRecordingWithoutALengthIsImported() = runBlocking {
+        val file = folder.newFile("voiceover.m4a").apply { writeBytes(sound(seed = 10)) }
+
+        val asset = importer(lasting = true).importRecording(file, "Voiceover 1")
+
+        assertEquals("Voiceover 1", asset.displayName)
+        assertEquals(0L, asset.durationUs)
+    }
+
     private fun importer(lasting: Boolean) = MediaImporter(
         context,
         cache,
@@ -188,12 +237,29 @@ class MediaImporterTest {
         LastingAccess { lasting },
     )
 
-    /** [bytes] shared by the sending app as `content://<sender>/<id>`, named [name]. */
-    private fun share(id: String, name: String, bytes: ByteArray): Uri {
+    /**
+     * [bytes] shared by the sending app as `content://<sender>/<id>`, named [name], of the type
+     * [mime]. The retriever says it plays [durationMs]; null when the file gives no length.
+     */
+    private fun share(
+        id: String,
+        name: String,
+        bytes: ByteArray,
+        mime: String = "audio/mpeg",
+        durationMs: String? = "4000",
+    ): Uri {
         val file = File(folder.newFolder("sender-$id"), name).apply { writeBytes(bytes) }
-        sender.items[id] = SharingAppProvider.Item(file, name, "audio/mpeg")
-        return Uri.parse("content://$SENDER/$id")
+        sender.items[id] = SharingAppProvider.Item(file, name, mime)
+        val uri = Uri.parse("content://$SENDER/$id")
+        if (mime.startsWith("video/")) {
+            describe(uri, MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO, "yes")
+        }
+        durationMs?.let { describe(uri, MediaMetadataRetriever.METADATA_KEY_DURATION, it) }
+        return uri
     }
+
+    private fun describe(uri: Uri, key: Int, value: String) = ShadowMediaMetadataRetriever
+        .addMetadata(DataSource.toDataSource(context, uri), key, value)
 
     /** Three megabytes, so the fingerprint's two samples differ; each [seed] its own. */
     private fun sound(seed: Int) = ByteArray(3 shl 20) { (it * 31 + seed * 7 + it / 4096).toByte() }

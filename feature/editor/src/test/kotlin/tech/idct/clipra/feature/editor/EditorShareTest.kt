@@ -198,6 +198,49 @@ class EditorShareTest {
         assertEquals(EditorMessage.ImportFailed, state.message)
     }
 
+    /** A video that says no length would never play, so it is left out too (#545). */
+    @Test
+    fun aSharedVideoWithoutALengthIsLeftOutAndTheEditorSaysSo() {
+        val editor = editor()
+
+        editor.importShared(listOf(video("b"), video("live", durationMs = "0"), video("a")))
+
+        val state = editor.awaitState { !it.importing && it.project!!.mainClips().size >= 2 }
+        assertEquals(listOf("b.mp4", "a.mp4"), state.project!!.mainClips())
+        assertEquals(2, state.project!!.media.size)
+        assertEquals(EditorMessage.ImportFailed, state.message)
+    }
+
+    @Test
+    fun addingMediaWithoutALengthChangesNothingAndSaysSo() {
+        val editor = editor()
+        val before = editor.awaitState { true }.project
+
+        editor.import(withoutALength().map(Uri::parse))
+
+        val state = editor.awaitState { !it.importing }
+        assertEquals(EditorMessage.ImportFailed, state.message)
+        assertEquals(before, state.project)
+    }
+
+    @Test
+    fun replacingByMediaWithoutALengthKeepsTheClipAndSaysSo() {
+        val editor = editor()
+        editor.import(listOf(Uri.parse(video("a"))))
+        val before = editor.awaitState { !it.importing && it.project!!.mainClips().size == 1 }
+            .project!!
+        editor.select(before.layers.first().clips.single().id)
+
+        for (link in withoutALength()) {
+            editor.dismissMessage()
+            editor.replace(Uri.parse(link))
+
+            val state = editor.awaitState { it.message != null || it.project != before }
+            assertEquals(link, EditorMessage.ImportFailed, state.message)
+            assertEquals(link, before, state.project)
+        }
+    }
+
     /**
      * Once the share's grant has ended, the copied item still plays: it is not missing. An item
      * kept by its own link, which only lasting access would keep readable, is missing then.
@@ -354,26 +397,52 @@ class EditorShareTest {
         media.single { it.id == clip.source?.mediaId }.displayName
     }
 
-    /** A 4 s video the sending app shares as `content://<sender>/<id>`, named `<id>.mp4`. */
-    private fun video(id: String): String {
-        val file = File(folder.newFolder("sender-$id"), "$id.mp4").apply { writeBytes(bytes(id)) }
-        sender.items[id] = PhotoPickerProvider.Item(file, "video/mp4", takenAtMillis = 0)
-        val uri = Uri.parse("content://$SENDER/$id")
-        describeVideo(uri)
+    /**
+     * A video the sending app shares as `content://<sender>/<id>`, named `<id>.mp4`, 4 s long
+     * unless [durationMs] says otherwise; null when the file gives no length.
+     */
+    private fun video(id: String, durationMs: String? = "4000"): String {
+        val uri = item(id, "mp4", "video/mp4")
+        describeVideo(uri, durationMs)
         return uri.toString()
     }
 
-    private fun describeVideo(uri: Uri) {
-        val source = DataSource.toDataSource(context, uri)
+    /** A sound shared as [video] is, named `<id>.mp3`. */
+    private fun sound(id: String, durationMs: String?): String {
+        val uri = item(id, "mp3", "audio/mpeg")
+        durationMs?.let { describeDuration(uri, it) }
+        return uri.toString()
+    }
+
+    /** A video and a sound, each with the length "0" and with none. */
+    private fun withoutALength(): List<String> = listOf(
+        video("video-0", durationMs = "0"),
+        video("video-none", durationMs = null),
+        sound("sound-0", durationMs = "0"),
+        sound("sound-none", durationMs = null),
+    )
+
+    private fun item(id: String, extension: String, mime: String): Uri {
+        val file = File(folder.newFolder("sender-$id"), "$id.$extension")
+            .apply { writeBytes(bytes(id)) }
+        sender.items[id] = PhotoPickerProvider.Item(file, mime, takenAtMillis = 0)
+        return Uri.parse("content://$SENDER/$id")
+    }
+
+    private fun describeVideo(uri: Uri, durationMs: String? = "4000") {
         ShadowMediaMetadataRetriever.addMetadata(
-            source,
+            DataSource.toDataSource(context, uri),
             MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO,
             "yes",
         )
+        durationMs?.let { describeDuration(uri, it) }
+    }
+
+    private fun describeDuration(uri: Uri, durationMs: String) {
         ShadowMediaMetadataRetriever.addMetadata(
-            source,
+            DataSource.toDataSource(context, uri),
             MediaMetadataRetriever.METADATA_KEY_DURATION,
-            "4000",
+            durationMs,
         )
     }
 
