@@ -248,8 +248,7 @@ class EditorMissingMediaTest {
         editor.awaitState { id in it.missingMedia }
 
         // The same bytes, copied back somewhere else: a new link, the same fingerprint.
-        val restored = File(folder.newFolder("restored"), "habitat (1).mp3")
-            .apply { writeBytes(sound(1)) }
+        val restored = restoreSound()
         editor.relink(id, Uri.fromFile(restored))
 
         val state = editor.awaitState { id !in it.missingMedia }
@@ -307,6 +306,24 @@ class EditorMissingMediaTest {
         assertEquals(MediaRef(newId, 4_500_000, 8_000_000), second.source)
         assertEquals(Speed(ramp = "hero"), second.speed)
         assertTrue(state.missingMedia.isEmpty())
+    }
+
+    @Test
+    fun aFileWithoutALengthIsNotTakenForMissingMedia() {
+        val id = soundProject()
+        File(originals, "habitat.mp3").delete()
+        val editor = editor()
+        editor.awaitState { id in it.missingMedia }
+        // The retriever says nothing about its length (#545).
+        val other = File(folder.newFolder("other"), "recorded.mp3")
+            .apply { writeBytes(sound(3)) }
+
+        editor.relink(id, Uri.fromFile(other))
+
+        val state = editor.awaitState { it.message != null || it.relinkCandidate != null }
+        assertEquals(EditorMessage.ImportFailed, state.message)
+        assertNull(state.relinkCandidate)
+        assertEquals(project, state.project)
     }
 
     /** The issue's sound deleted and put back somewhere else: a new link, the same bytes. */

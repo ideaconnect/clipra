@@ -59,7 +59,12 @@ class MediaImporter @Inject constructor(
 
     suspend fun import(uri: Uri): MediaAsset = withContext(Dispatchers.IO) {
         val lasting = uri.scheme != ContentResolver.SCHEME_CONTENT || access.take(uri)
-        prepare(if (lasting) MediaInspector.inspect(context, uri) else copied(uri))
+        val asset = MediaInspector.inspect(context, uri)
+        // A clip is as long as its media, so one of a file without a length would never play.
+        if (asset.kind != MediaKind.Photo && asset.durationUs <= 0) {
+            throw IOException("The file doesn't say how long it plays")
+        }
+        prepare(if (lasting) asset else copied(uri, asset))
     }
 
     /**
@@ -152,12 +157,12 @@ class MediaImporter @Inject constructor(
     }
 
     /**
-     * The media of [uri], which Clipra can read now but not keep, copied into [copies] (#338):
-     * described as the item describes itself (its name, its date taken and its fingerprint,
-     * which the copy shares), and linked to the copy. Content copied before is not copied again.
+     * [asset], the media of [uri], which Clipra can read now but not keep, copied into [copies]
+     * (#338): described as the item describes itself (its name, its date taken and its
+     * fingerprint, which the copy shares), and linked to the copy. Content copied before is not
+     * copied again.
      */
-    private fun copied(uri: Uri): MediaAsset {
-        val asset = MediaInspector.inspect(context, uri)
+    private fun copied(uri: Uri, asset: MediaAsset): MediaAsset {
         val extension = MimeTypeMap.getSingleton()
             .getExtensionFromMimeType(context.contentResolver.getType(uri))
             ?: asset.displayName.substringAfterLast('.', "").ifEmpty { null }
