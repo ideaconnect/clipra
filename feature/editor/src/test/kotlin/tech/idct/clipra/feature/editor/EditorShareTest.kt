@@ -1,6 +1,8 @@
 package tech.idct.clipra.feature.editor
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Looper
@@ -65,6 +67,7 @@ import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.Recordings
 import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.models.ModelStore
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
 import java.util.concurrent.CountDownLatch
@@ -239,6 +242,47 @@ class EditorShareTest {
             assertEquals(link, EditorMessage.ImportFailed, state.message)
             assertEquals(link, before, state.project)
         }
+    }
+
+    /** A photo Android can't decode would show nothing, so it is left out too (#544). */
+    @Test
+    fun aSharedPhotoWithoutADecoderIsLeftOutAndTheEditorSaysSo() {
+        val editor = editor()
+
+        editor.importShared(listOf(photo("b"), undecodablePhoto("scan"), photo("a")))
+
+        val state = editor.awaitState { !it.importing && it.project!!.mainClips().size >= 2 }
+        assertEquals(listOf("b.png", "a.png"), state.project!!.mainClips())
+        assertEquals(2, state.project!!.media.size)
+        assertEquals(2, copies().size)
+        assertEquals(EditorMessage.ImportFailed, state.message)
+    }
+
+    @Test
+    fun addingAPhotoWithoutADecoderChangesNothingAndSaysSo() {
+        val editor = editor()
+        val before = editor.awaitState { true }.project
+
+        editor.import(listOf(Uri.parse(undecodablePhoto("scan"))))
+
+        val state = editor.awaitState { !it.importing }
+        assertEquals(EditorMessage.ImportFailed, state.message)
+        assertEquals(before, state.project)
+    }
+
+    @Test
+    fun replacingByAPhotoWithoutADecoderKeepsTheClipAndSaysSo() {
+        val editor = editor()
+        editor.import(listOf(Uri.parse(photo("a"))))
+        val before = editor.awaitState { !it.importing && it.project!!.mainClips().size == 1 }
+            .project!!
+        editor.select(before.layers.first().clips.single().id)
+
+        editor.replace(Uri.parse(undecodablePhoto("scan")))
+
+        val state = editor.awaitState { it.message != null || it.project != before }
+        assertEquals(EditorMessage.ImportFailed, state.message)
+        assertEquals(before, state.project)
     }
 
     /**
@@ -422,9 +466,26 @@ class EditorShareTest {
         sound("sound-none", durationMs = null),
     )
 
-    private fun item(id: String, extension: String, mime: String): Uri {
+    /** A photo shared as [video] is, named `<id>.png`, of a colour of its own. */
+    private fun photo(id: String): String {
+        val bitmap = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(id.hashCode() or Color.BLACK)
+        val png = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, png)
+        return item(id, "png", "image/png", png.toByteArray()).toString()
+    }
+
+    /** A photo named `<id>.tif` whose bytes no decoder knows. */
+    private fun undecodablePhoto(id: String): String = item(id, "tif", "image/tiff").toString()
+
+    private fun item(
+        id: String,
+        extension: String,
+        mime: String,
+        content: ByteArray = bytes(id),
+    ): Uri {
         val file = File(folder.newFolder("sender-$id"), "$id.$extension")
-            .apply { writeBytes(bytes(id)) }
+            .apply { writeBytes(content) }
         sender.items[id] = PhotoPickerProvider.Item(file, mime, takenAtMillis = 0)
         return Uri.parse("content://$SENDER/$id")
     }
