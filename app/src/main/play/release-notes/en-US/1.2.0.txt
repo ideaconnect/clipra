@@ -1,0 +1,8 @@
+What's new in 1.2.0:
+• HDR videos get their right colors in the preview and the export, so older projects with them can look different
+• A project with only sound exports as a WAV file
+• Photos keep their full colors, and text has cleaner edges
+• Projects with many photos need far less memory
+• Keyframes and sound stay in place when you change a clip's speed
+• Trimmed videos play in sync on Android 10
+• Fixes for transitions, notifications and many more
