@@ -1,0 +1,8 @@
+Nowości w wersji 1.2.0:
+• Filmy HDR mają właściwe kolory w podglądzie i eksporcie, więc starsze projekty mogą wyglądać inaczej
+• Projekt z samym dźwiękiem eksportujesz jako plik WAV
+• Zdjęcia zachowują pełne kolory, a tekst ma czystsze krawędzie
+• Projekty z wieloma zdjęciami potrzebują dużo mniej pamięci
+• Klatki kluczowe i dźwięk zostają na miejscu po zmianie prędkości klipu
+• Przycięte filmy grają równo z dźwiękiem na Androidzie 10
+• Poprawki przejść, powiadomień i wiele innych
