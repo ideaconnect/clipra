@@ -64,6 +64,11 @@ class MediaImporter @Inject constructor(
         if (asset.kind != MediaKind.Photo && asset.durationUs <= 0) {
             throw IOException("The file doesn't say how long it plays")
         }
+        // A clip of a photo that can't be decoded would show nothing. Asked before the copy, so a
+        // refused share leaves none; prepare finds the thumbnail made here.
+        if (asset.kind == MediaKind.Photo && Thumbnails.thumbnail(context, asset, cache) == null) {
+            throw IOException("The photo can't be decoded")
+        }
         prepare(if (lasting) asset else copied(uri, asset))
     }
 
